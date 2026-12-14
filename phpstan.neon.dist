@@ -10,3 +10,13 @@ parameters:
 		- tests/phpstan-bootstrap.php
 	treatPhpDocTypesAsCertain: false
 	reportUnmatchedIgnoredErrors: false
+	ignoreErrors:
+		# PclZip: die WordPress-Stubs kennen die Klasse und eine Signatur ohne Argumente; zur Laufzeit lädt WordPress sie nur bei Bedarf und extract() nimmt variable Argumente.
+		-
+			message: '#^Right side of && is always false\.$#'
+			path: includes/class-updater.php
+			count: 1
+		-
+			message: '#^Callable passed to call_user_func_array\(\) invoked with 3 parameters, 0 required\.$#'
+			path: includes/class-updater.php
+			count: 1
