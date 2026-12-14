@@ -163,6 +163,11 @@ class Lernauswertung {
 		if ( strlen( str_replace( '/', '', $spec ) ) < 2 ) {
 			return 'Pfad zu allgemein.';
 		}
+		// Ein Pfad gilt als Präfix für alles darunter: Sammelpfade und einzelne Ordner nie ausnehmen.
+		$seg = array_values( array_filter( explode( '/', $spec ), 'strlen' ) );
+		if ( in_array( $seg[0], array( 'wp-admin', 'wp-json', 'wp-content', 'wp-includes' ), true ) && count( $seg ) < 3 ) {
+			return 'Pfad zu allgemein (ganzer Bereich).';
+		}
 		return '';
 	}
 
