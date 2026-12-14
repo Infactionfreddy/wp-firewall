@@ -57,6 +57,8 @@ check( ! pruefe( $zip, '1.5.0', '1.4.0', $gross, sig( $alt, $gross ) )['ok'], 'M
 check( '' === Updater::verify_bytes( 'x', str_repeat( 'A', 300 ) ), 'Signatur über 200 Zeichen: abgelehnt' );
 
 echo "Fehlende Manifestdatei (Übergang):\n";
+check( ! empty( $GLOBALS['__options']['fgs_manifest_gesehen'] ), 'gültig signiertes Manifest geprüft: Option fgs_manifest_gesehen gesetzt' );
+unset( $GLOBALS['__options']['fgs_manifest_gesehen'] );
 $r = pruefe( $zip, '1.5.0', '1.4.0' );
 check( $r['ok'] && false === $r['manifest'], 'Übergang: ohne Manifest akzeptiert, aber als "ohne Manifest" ausgewiesen' );
 check( ! pruefe( $zalt, '1.2.0', '1.4.0' )['ok'], 'ohne Manifest: Rückfall trotzdem abgelehnt' );
@@ -64,6 +66,28 @@ check( ! pruefe( $zk, '1.9.0', '1.4.0' )['ok'], 'ohne Manifest: ZIP-Kopf ≠ Tag
 add_filter( 'fgs_update_manifest_required', function () { return true; } );
 check( ! pruefe( $zip, '1.5.0', '1.4.0' )['ok'], 'Manifest Pflicht: fehlende Datei abgelehnt' );
 $GLOBALS['__filters']['fgs_update_manifest_required'] = array();
+
+echo "Manifest nach erstem Mal Pflicht:\n";
+check( pruefe( $zip, '1.5.0', '1.4.0' )['ok'], 'vorher: ohne Manifest noch Übergang' );
+pruefe( $zip, '1.5.0', '1.4.0', $m, $ms );
+add_filter( 'fgs_update_manifest_required', function () { return false; } );
+$r = pruefe( $zip, '1.5.0', '1.4.0' );
+check( ! $r['ok'] && false !== strpos( $r['grund'], 'Manifest' ), 'nach gesehenem Manifest: fehlende Datei abgelehnt, Filter lockert nicht (' . $r['grund'] . ')' );
+$GLOBALS['__filters']['fgs_update_manifest_required'] = array();
+unset( $GLOBALS['__options']['fgs_manifest_gesehen'] );
+
+echo "ZIP-Kopf nicht lesbar:\n";
+$muell = tempnam( sys_get_temp_dir(), 'fgm' ); file_put_contents( $muell, 'kein zip' );
+$mm = manifest( '1.5.0', $muell );
+check( ! pruefe( $muell, '1.5.0', '1.4.0', $mm, sig( $alt, $mm ) )['ok'], 'Manifest passt, aber ZIP-Kopf nicht lesbar: abgelehnt (kein Fail-open)' );
+check( ! pruefe( $muell, '1.5.0', '1.4.0' )['ok'], 'ohne Manifest und ZIP nicht lesbar: abgelehnt' );
+check( '1.5.0' === Updater::zip_version( $zip, 'zip' ), 'ZIP-Kopf per ZipArchive gelesen' );
+if ( class_exists( 'PclZip' ) ) {
+	check( '1.5.0' === Updater::zip_version( $zip, 'pcl' ), 'ZIP-Kopf per PclZip gelesen' );
+} else {
+	echo "  (PclZip hier nicht verfügbar: Fallback nur im WordPress-Betrieb prüfbar)\n";
+}
+check( '' === Updater::zip_version( $muell, 'pcl' ), 'PclZip nicht verfügbar/Datei kaputt: leer = abgelehnt' );
 
 echo "Zweiter Schlüssel:\n";
 keys( array( pub( $alt ) ) );

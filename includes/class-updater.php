@@ -342,8 +342,12 @@ class Updater {
 			}
 		}
 		if ( '' === $fehler ) {
-			$check = self::pruefe_paket( $file, $tag, FGS_VERSION, $manifest, $msig );
-			$fehler = $check['ok'] ? '' : $check['grund'];
+			try {
+				$check  = self::pruefe_paket( $file, $tag, FGS_VERSION, $manifest, $msig );
+				$fehler = $check['ok'] ? '' : $check['grund'];
+			} catch ( \Throwable $e ) {
+				$fehler = 'Prüfung fehlgeschlagen'; // Update abgelehnt, Plugin läuft weiter.
+			}
 		}
 
 		update_option(
@@ -412,35 +416,54 @@ class Updater {
 			if ( '' !== $res['grund'] ) {
 				return $res;
 			}
+		} elseif ( get_option( 'fgs_manifest_gesehen' ) ) {
+			// Einmal gesehen = ab dann Pflicht (der Filter kann das nicht lockern): sonst könnte das Löschen der Datei auf "ohne Manifest" zurückstufen.
+			$res['grund'] = 'Manifestdatei fehlt, obwohl frühere Releases eines hatten (mögliche Manipulation)';
+			return $res;
 		} elseif ( apply_filters( 'fgs_update_manifest_required', self::MANIFEST_PFLICHT ) ) {
 			$res['grund'] = 'Manifestdatei fehlt';
 			return $res;
 		}
+		// Kopfversion im ZIP muss lesbar sein und zum Tag passen (kein Fail-open).
 		$kopf = self::zip_version( $zip );
-		if ( null !== $kopf && $kopf !== $tag ) {
+		if ( $kopf !== $tag ) {
 			$res['grund'] = 'Plugin-Version im Paket (' . ( '' === $kopf ? 'unbekannt' : $kopf ) . ') passt nicht zum Tag ' . $tag;
 			return $res;
+		}
+		if ( null !== $manifest ) {
+			update_option( 'fgs_manifest_gesehen', 1, true );
 		}
 		$res['ok'] = true;
 		return $res;
 	}
 
 	/**
-	 * Version aus dem Plugin-Kopf im ZIP (null, wenn ZipArchive fehlt; '' wenn nicht lesbar).
+	 * Version aus dem Plugin-Kopf im ZIP. ZipArchive, sonst PclZip (bringt WordPress mit). '' = nicht lesbar (Aufrufer lehnt dann ab).
 	 *
-	 * @param string $zip Pfad.
-	 * @return string|null
+	 * @param string $zip     Pfad.
+	 * @param string $backend 'zip', 'pcl' oder '' (automatisch).
+	 * @return string
 	 */
-	private static function zip_version( $zip ) {
-		if ( ! class_exists( '\ZipArchive' ) ) {
-			return null;
+	public static function zip_version( $zip, $backend = '' ) {
+		$head = '';
+		if ( 'pcl' !== $backend && class_exists( '\ZipArchive' ) ) {
+			$z = new \ZipArchive();
+			if ( true === $z->open( $zip ) ) {
+				$head = (string) $z->getFromName( 'wp-firewall/wp-firewall.php', 4096 );
+				$z->close();
+			}
+		} elseif ( 'zip' !== $backend ) {
+			if ( ! class_exists( '\PclZip' ) && defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/class-pclzip.php' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/class-pclzip.php';
+			}
+			if ( class_exists( '\PclZip' ) ) {
+				$pcl = new \PclZip( $zip );
+				$res = $pcl->extract( PCLZIP_OPT_BY_NAME, 'wp-firewall/wp-firewall.php', PCLZIP_OPT_EXTRACT_AS_STRING );
+				if ( is_array( $res ) && isset( $res[0]['content'] ) ) {
+					$head = substr( (string) $res[0]['content'], 0, 4096 );
+				}
+			}
 		}
-		$z = new \ZipArchive();
-		if ( true !== $z->open( $zip ) ) {
-			return '';
-		}
-		$head = (string) $z->getFromName( 'wp-firewall/wp-firewall.php', 4096 );
-		$z->close();
 		return preg_match( '/^[ \t\/*#@]*Version:\s*(\d+\.\d+\.\d+)\s*$/m', $head, $m ) ? $m[1] : '';
 	}
 
