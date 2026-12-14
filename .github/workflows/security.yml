@@ -29,7 +29,7 @@ jobs:
           semgrep scan --config p/php --config p/owasp-top-ten --config p/javascript --config p/secrets --sarif --output semgrep.sarif --metrics=off || true
           # Per nosemgrep unterdrückte Funde stehen trotzdem im SARIF und blieben in GitHub als offene Alerts stehen.
           python3 -c 'import json; d = json.load(open("semgrep.sarif")); [r.__setitem__("results", [x for x in r["results"] if not x.get("suppressions")]) for r in d["runs"]]; json.dump(d, open("semgrep.sarif", "w"))'
-      - uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
         with:
           sarif_file: semgrep.sarif
@@ -51,11 +51,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: codeql-${{ matrix.language }}
 
@@ -128,7 +128,7 @@ jobs:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: true
-      - uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: scorecard.sarif
           category: scorecard
