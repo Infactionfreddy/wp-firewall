@@ -51,7 +51,7 @@ echo "Prüfung der Zeile:\n";
 foreach ( array( 'XSS-004@/wp-json/wp/v2/', 'XSS-004@content', 'SQLI-001@/kasse/' ) as $g ) {
 	check( '' === Lernauswertung::pruefe_zeile( $g ), "gültig: $g" );
 }
-foreach ( array( '/wp-json/', 'XSS-004', 'XSS-004@/', 'XSS-004@//', 'XSS-004@/0', 'XSS-004@/../x/', 'XSS-004@/a/../b', 'XSS-004@/a?x=1', 'XSS-004@/a,/b', 'XSS-004@a[b]', 'K1@/wp-admin/', 'NOPE-999@/kasse/', "XSS-004@/a\n/b", 'XSS-004@/a b/', 'XSS-004@/a#x', 'xss-004@/kasse/', 'XSS-004@' . str_repeat( 'a', 200 ) ) as $g ) {
+foreach ( array( '/wp-json/', 'XSS-004', 'XSS-004@/', 'XSS-004@//', 'XSS-004@/0', 'XSS-004@/../x/', 'XSS-004@/a/../b', 'XSS-004@/a?x=1', 'XSS-004@/a,/b', 'XSS-004@a[b]', 'K1@/wp-admin/', 'NOPE-999@/kasse/', "XSS-004@/a\n/b", 'XSS-004@/a b/', 'XSS-004@/a#x', 'XSS-004@/a%2e%2e/b/', 'XSS-004@/a%2fb/', 'xss-004@/kasse/', 'XSS-004@' . str_repeat( 'a', 200 ) ) as $g ) {
 	check( '' !== Lernauswertung::pruefe_zeile( $g ), 'abgelehnt: ' . str_replace( "\n", '\n', substr( $g, 0, 30 ) ) );
 }
 

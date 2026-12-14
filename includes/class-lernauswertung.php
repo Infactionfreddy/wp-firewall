@@ -157,7 +157,7 @@ class Lernauswertung {
 		if ( '/' !== $spec[0] ) {
 			return preg_match( '/^[A-Za-z0-9_\-]{1,60}$/', $spec ) ? '' : 'Feldname: nur Buchstaben, Ziffern, _ und -.';
 		}
-		if ( ! preg_match( '#^/[A-Za-z0-9_\-./~%]*$#', $spec ) || false !== strpos( $spec, '..' ) || false !== strpos( $spec, '//' ) || preg_match( '#(^|/)\.(/|$)#', $spec ) ) {
+		if ( ! preg_match( '#^/[A-Za-z0-9_\-./~]*$#', $spec ) || false !== strpos( $spec, '..' ) || false !== strpos( $spec, '//' ) || preg_match( '#(^|/)\.(/|$)#', $spec ) ) {
 			return 'Pfad enthält ungültige Zeichen oder Muster.';
 		}
 		if ( strlen( str_replace( '/', '', $spec ) ) < 2 ) {
