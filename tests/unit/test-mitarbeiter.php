@@ -9,27 +9,48 @@ use FGShield\Log;
 use FGShield\Settings;
 
 $GLOBALS['__caps'] = array(
-	5 => array( 'edit_posts' => true ),
+	5 => array( 'edit_posts' => true ), // Autor/Mitarbeiter ohne Befreiungsrecht
 	6 => array( 'manage_options' => true, 'edit_posts' => true, 'manage_woocommerce' => true ),
 	7 => array(), // Kunde
+	8 => array( 'manage_woocommerce' => true ), // Shop-Manager
+	9 => array( 'unfiltered_html' => true ), // Redakteur
 );
 function user_can( $id, $cap ) { return ! empty( $GLOBALS['__caps'][ $id ][ $cap ] ); }
 
 $fw = Firewall::instance();
 function body( $v ) { return array( 'path' => array(), 'query' => array(), 'cookie' => array(), 'ua' => array(), 'body' => array( 'x' => Firewall::normalize( $v ) ) ); }
 
-echo "Befreiung nur für XSS und nur auf Redaktionspfaden:\n";
-check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts/12', 5 ), 'Shop-Manager/Autor: REST-Beitrag lockert XSS' );
-check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-admin/post.php', 5 ), 'post.php lockert XSS' );
+echo "Befreiung nur für XSS, nur für Berechtigte, nur auf exakten Redaktionspfaden:\n";
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts/12', 8 ), 'Shop-Manager: REST-Beitrag lockert XSS' );
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts/12', 9 ), 'unfiltered_html: lockert XSS' );
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-admin/post.php', 8 ), 'post.php lockert XSS' );
 check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-admin/admin-ajax.php', 6 ), 'Admin: admin-ajax lockert XSS' );
-check( array() === Firewall::staff_skip_groups( '/kasse/', 5 ), 'Kasse: keine Lockerung' );
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/index.php', 8, '/wp/v2/posts/3' ), 'rest_route=/wp/v2/... lockert XSS' );
+check( array() === Firewall::staff_skip_groups( '/wp-admin/admin-ajax.php', 5 ), 'Autor (nur edit_posts): auch bei admin-ajax keine Lockerung' );
+check( array() === Firewall::staff_skip_groups( '/wp-admin/admin-ajax.php', 7 ), 'Kunde: keine Lockerung bei admin-ajax' );
+check( array() === Firewall::staff_skip_groups( '/wp-admin/admin-ajax.php', 0 ), 'Besucher: keine Lockerung bei admin-ajax' );
+check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 5 ), 'Autor: keine Lockerung per REST' );
+check( array() === Firewall::staff_skip_groups( '/kasse/', 8 ), 'Kasse: keine Lockerung' );
 check( array() === Firewall::staff_skip_groups( '/wp-admin/options.php', 6 ), 'Admin auf options.php: keine Lockerung' );
-check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 7 ), 'Kunde ohne Rechte: keine Lockerung' );
-check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 0 ), 'Gast (ohne geprüfte Sitzung): keine Lockerung' );
-check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/../../../wp-admin/options.php', 5 ), 'Pfad mit ../ wird aufgelöst' );
+echo "Umgehungsversuche beim Pfad:\n";
+foreach ( array( '/x/wp-admin/post.php', '/wp-admin/post.php/foo', '/wp-admin/post.php/', '/shop/wp-json/wp/v2/', '/x/wp-json/wp/v2/posts', '/wp-json/wp/v2/../../wp-admin/options.php', '/wp-admin//post.php', '/wp-admin/%70ost.php', '/wp-json/wp/v2%2f../x', '/wp-json%2fwp/v2/posts', '/wp-admin/post.php;x', '/wp-json/wp/v2x/posts', '/wp-admin\\post.php' ) as $bad ) {
+	check( array() === Firewall::staff_skip_groups( $bad, 6 ), 'keine Befreiung: ' . $bad );
+}
+check( array() === Firewall::staff_skip_groups( '/blog', 6, '/wp/v2/posts' ), 'rest_route nur auf index.php' );
+check( array() === Firewall::staff_skip_groups( '/index.php', 6, '/wp/v2/../../x' ), 'rest_route mit .. abgelehnt' );
+check( array() === Firewall::staff_skip_groups( '/index.php', 6, '/wc/v3/orders' ), 'rest_route anderer Namensraum: keine' );
+$GLOBALS['__home'] = 'https://x.example/shop';
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/shop/wp-json/wp/v2/posts', 6 ), 'Unterverzeichnis: Pfad der Seite wird vorangestellt' );
+check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 6 ), 'Unterverzeichnis: Pfad ohne Seitenpfad keine Befreiung' );
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/shop/wp-admin/post.php', 6 ), 'Unterverzeichnis: post.php' );
+unset( $GLOBALS['__home'] );
 $GLOBALS['__options']['fgs_settings'] = array( 'waf_admin_bypass' => 0 ); Settings::flush();
 check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 6 ), 'Schalter aus: keine Lockerung' );
 $GLOBALS['__options'] = array(); Settings::flush();
+add_filter( 'fgs_waf_bypass_capability', function ( $c ) { $c[] = 'edit_others_posts'; return $c; } );
+$GLOBALS['__caps'][10] = array( 'edit_others_posts' => true );
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 10 ), 'Filter fgs_waf_bypass_capability erweitert die Berechtigten' );
+$GLOBALS['__filters'] = array();
 
 echo "Auswertung:\n";
 $ctx = array( 'skip_groups' => array( 'xss' ) );
@@ -46,13 +67,21 @@ echo "Konto statt IP:\n";
 $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
 FGShield\IP::set_for_testing( '203.0.113.9' );
 $hit = array( 'id' => 'XSS-004', 'group' => 'xss', 'desc' => 'Gefährliches HTML-Element', 'target' => 'body', 'param' => 'x', 'match' => '<svg' );
-for ( $i = 0; $i < 6; $i++ ) { check( 'block' === $fw->hit_outcome( $hit, '203.0.113.9', 5 ), 'Konto-Treffer ' . ( $i + 1 ) . ' wird blockiert' ); }
-check( array() === Blocklist::$added, 'sechs Treffer eines Kontos sperren die IP nicht' );
-check( 0 === Blocklist::count( 'waf:203.0.113.9' ), 'kein IP-Zähler für Konten' );
-check( in_array( 'waf_block', Log::events(), true ) && 5 === Log::$rows[0]['args']['user_id'] && false !== strpos( Log::$rows[0]['message'], 'Konto 5' ), 'Protokoll: "Konto 5 löst Regel ... aus"' );
+for ( $i = 0; $i < 6; $i++ ) { check( 'block' === $fw->hit_outcome( $hit, '203.0.113.9', 8 ), 'Shop-Manager-Treffer ' . ( $i + 1 ) . ' wird blockiert' ); }
+check( array() === Blocklist::$added, 'sechs Treffer eines Mitarbeiter-Kontos sperren die IP nicht' );
+check( 0 === Blocklist::count( 'waf:203.0.113.9' ) && 0 === Blocklist::count( 'waf:user:8' ), 'kein Zähler für Mitarbeiter-Konten' );
+check( in_array( 'waf_block', Log::events(), true ) && 8 === Log::$rows[0]['args']['user_id'] && false !== strpos( Log::$rows[0]['message'], 'Konto 8' ), 'Protokoll: "Konto 8 löst Regel ... aus"' );
+Blocklist::clear(); Log::$rows = array();
+for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
+check( 5 === Blocklist::count( 'waf:user:5' ), 'Autor-Konto wird je Konto gezählt' );
+check( in_array( 'waf_block', Log::events(), true ) && false !== strpos( end( Log::$rows )['message'], 'Sitzungen beendet' ), 'Autor-Konto bei Schwelle: Sitzungen beendet (Protokoll)' );
 Blocklist::clear();
 for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 0 ); }
 check( 1 === count( Blocklist::$added ), 'fünf Treffer als Gast sperren die IP (unverändert)' );
+Blocklist::clear();
+$scan = array( 'id' => 'SCAN-001', 'group' => 'scanner', 'desc' => 'Scanner', 'target' => 'ua', 'param' => 'ua', 'match' => 'sqlmap' );
+$fw->hit_outcome( $scan, '203.0.113.9', 0 );
+check( 1 === count( Blocklist::$added ), 'Scanner-Gruppe sperrt sofort' );
 
 echo "Cookie ohne gültige Sitzung:\n";
 $_COOKIE['wordpress_logged_in_x'] = 'gefälscht|1|2|3';

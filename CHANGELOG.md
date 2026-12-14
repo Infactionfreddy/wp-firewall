@@ -5,7 +5,7 @@ Alle relevanten Änderungen an WP Firewall & Anmeldeschutz (bis 1.0.2 „FG Shie
 ## [1.4.0] – 2026-12-14
 
 ### Neu
-- Mitarbeiter nie aussperren: Treffer angemeldeter Konten zählen nicht gegen die IP, sondern stehen als „Konto X löst Regel Y aus“ im Protokoll. Die Befreiung `waf_admin_bypass` lockert nur noch die XSS-Gruppe auf Redaktionspfaden (REST `wp/v2`, `post.php`, `admin-ajax.php`); SQLi, LFI, RCE, Dateien und Pfade gelten auch für Administratoren. Berechtigung über den Filter `fgs_klassen_frei_caps` statt `unfiltered_html`.
+- Mitarbeiter nie aussperren: Treffer angemeldeter Konten zählen nicht gegen die IP, sondern stehen als „Konto X löst Regel Y aus“ im Protokoll. Die Befreiung `waf_admin_bypass` lockert nur noch die XSS-Gruppe auf Redaktionspfaden (REST `wp/v2`, `post.php`, `admin-ajax.php`); SQLi, LFI, RCE, Dateien und Pfade gelten auch für Administratoren. Berechtigt sind nur Konten mit `unfiltered_html`, `manage_options` oder `manage_woocommerce` (Filter `fgs_waf_bypass_capability`), nicht mehr alle mit `edit_posts`; Pfade werden exakt und unverändert verglichen. Übrige angemeldete Konten werden je Konto gezählt (bei der Schwelle werden ihre Sitzungen beendet).
 
 ## [1.3.0] – 2026-12-10
 

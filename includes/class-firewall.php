@@ -127,7 +127,7 @@ class Firewall {
 		}
 
 		// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
-		$skip = self::staff_skip_groups( $this->request_path(), $user_id );
+		$skip = self::staff_skip_groups( $this->raw_request_path(), $user_id, isset( $_GET['rest_route'] ) && is_string( $_GET['rest_route'] ) ? wp_unslash( $_GET['rest_route'] ) : '' ); // phpcs:ignore WordPress.Security
 		$hit  = $this->evaluate( $this->collect_inputs(), array( 'skip_groups' => $skip ) );
 		if ( null === $hit ) {
 			return;
@@ -137,34 +137,58 @@ class Firewall {
 	}
 
 	/**
-	 * Gruppen, die für das angemeldete Konto auf diesem Pfad nicht geprüft werden.
+	 * Mitarbeiter-Konto (Befreiung und Zählung)? unfiltered_html, manage_options oder manage_woocommerce (Filter fgs_waf_bypass_capability).
+	 * Bewusst ohne edit_posts: Autoren und Mitarbeiter ohne diese Rechte bleiben unter voller Prüfung.
 	 *
-	 * Nur für eine geprüfte Sitzung (cookie_user_id) mit Redaktionsrechten, nur XSS, nur Redaktionspfade.
-	 *
-	 * @param string $path    Anfragepfad.
-	 * @param int    $user_id Geprüfte Benutzer-ID, 0 = Gast.
-	 * @return string[]
+	 * @param int $user_id Geprüfte Benutzer-ID.
+	 * @return bool
 	 */
-	public static function staff_skip_groups( $path, $user_id ) {
-		if ( ! $user_id || ! Settings::get( 'waf_admin_bypass' ) ) {
-			return array();
+	public static function is_staff( $user_id ) {
+		if ( ! $user_id ) {
+			return false;
 		}
-		$staff = false;
-		foreach ( (array) apply_filters( 'fgs_klassen_frei_caps', array( 'manage_options', 'edit_posts', 'manage_woocommerce' ) ) as $cap ) {
+		foreach ( (array) apply_filters( 'fgs_waf_bypass_capability', array( 'unfiltered_html', 'manage_options', 'manage_woocommerce' ) ) as $cap ) {
 			if ( user_can( $user_id, $cap ) ) {
-				$staff = true;
-				break;
+				return true;
 			}
 		}
-		if ( ! $staff ) {
+		return false;
+	}
+
+	/**
+	 * Gruppen, die für das angemeldete Konto auf diesem Pfad nicht geprüft werden.
+	 *
+	 * Nur für eine geprüfte Sitzung (cookie_user_id) eines Mitarbeiters, nur XSS, nur Redaktionspfade. Der Pfad muss
+	 * unverändert (roh) und exakt stimmen: kein %-Kodieren, kein //, kein .., keine Zusätze hinter der Datei.
+	 *
+	 * @param string $raw_path   Pfad der Anfrage ohne Query, unverändert.
+	 * @param int    $user_id    Geprüfte Benutzer-ID, 0 = Gast.
+	 * @param string $rest_route Wert von ?rest_route=, falls vorhanden.
+	 * @return string[]
+	 */
+	public static function staff_skip_groups( $raw_path, $user_id, $rest_route = '' ) {
+		if ( ! $user_id || ! Settings::get( 'waf_admin_bypass' ) || ! self::is_staff( $user_id ) ) {
 			return array();
 		}
-		$path = self::normalize_path( (string) $path );
-		if ( false !== strpos( $path . '/', '/wp-json/wp/v2/' ) ) {
+		$raw_path = (string) $raw_path;
+		$bad      = static function ( $v ) {
+			return (bool) preg_match( '/%|\\\\|\/\/|\.\.|;|[\x00-\x20]/', $v );
+		};
+		if ( $bad( $raw_path ) ) {
+			return array();
+		}
+		$base   = rtrim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
+		$prefix = function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json';
+		$rest   = $base . '/' . $prefix . '/wp/v2';
+		if ( $raw_path === $rest || 0 === strpos( $raw_path, $rest . '/' ) ) {
 			return array( 'xss' );
 		}
-		foreach ( array( '/wp-admin/post.php', '/wp-admin/post-new.php', '/wp-admin/admin-ajax.php' ) as $file ) {
-			if ( substr( $path, -strlen( $file ) ) === $file ) {
+		$route = (string) $rest_route;
+		if ( '' !== $route && ( $base . '/index.php' === $raw_path || $base . '/' === $raw_path ) && ! $bad( $route ) && 0 === strpos( $route, '/wp/v2/' ) ) {
+			return array( 'xss' );
+		}
+		foreach ( array( 'post.php', 'post-new.php', 'admin-ajax.php' ) as $file ) {
+			if ( $raw_path === $base . '/wp-admin/' . $file ) {
 				return array( 'xss' );
 			}
 		}
@@ -214,7 +238,7 @@ class Firewall {
 			return 'learn';
 		}
 
-		if ( $user_id ) {
+		if ( $user_id && self::is_staff( $user_id ) ) {
 			Log::add( 'waf_block', sprintf( 'Konto %d löst Regel %s aus: %s', $user_id, $hit['id'], $hit['desc'] ), array( 'severity' => Log::WARNING, 'user_id' => $user_id, 'data' => $data ) );
 			return 'block';
 		}
@@ -232,6 +256,14 @@ class Firewall {
 			}
 			if ( $hits >= $threshold ) {
 				Blocklist::add( $ip, 'waf', (int) Settings::get( 'block_duration' ), 'Automatisch: wiederholte Firewall-Treffer' );
+			}
+			// Übrige angemeldete Konten zusätzlich je Konto zählen; bei der Schwelle werden alle Sitzungen des Kontos beendet.
+			if ( $user_id && Blocklist::increment( 'waf:user:' . $user_id, (int) Settings::get( 'waf_autoblock_window' ) ) >= (int) Settings::get( 'waf_autoblock_hits' ) ) {
+				Log::add( 'waf_block', sprintf( 'Konto %d wiederholt auffällig: Sitzungen beendet', $user_id ), array( 'severity' => Log::WARNING, 'user_id' => $user_id ) );
+				if ( class_exists( '\WP_Session_Tokens' ) ) {
+					\WP_Session_Tokens::get_instance( $user_id )->destroy_all();
+				}
+				do_action( 'fgs_waf_account_flagged', $user_id, $hit );
 			}
 		}
 		return 'block';
@@ -651,6 +683,16 @@ class Firewall {
 
 	/**
 	 * Normalisierter Pfad der aktuellen Anfrage (ohne Query).
+	 *
+	 * @return string
+	 */
+	private function raw_request_path() {
+		$uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		return (string) strtok( $uri, '?' );
+	}
+
+	/**
+	 * Normalisierter Pfad der aktuellen Anfrage.
 	 *
 	 * @return string
 	 */

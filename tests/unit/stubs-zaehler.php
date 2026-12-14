@@ -4,6 +4,10 @@ namespace FGShield {
 	class Blocklist {
 		public static $counters = array();
 		public static $added    = array();
+		public static $blocked  = array();
+		public static function find( $ip ) {
+			return self::$blocked[ $ip ] ?? null;
+		}
 		public static function increment( $key, $window ) {
 			self::$counters[ $key ] = ( self::$counters[ $key ] ?? 0 ) + 1;
 			return self::$counters[ $key ];
