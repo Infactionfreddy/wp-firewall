@@ -198,11 +198,13 @@ class Login_Guard {
 		}
 		$a = Blocklist::increment( 'pw:ip:' . $ip, HOUR_IN_SECONDS );
 		$b = Blocklist::increment( 'pw:konto:' . self::konto_key( $user_login ) . ':' . $ip, HOUR_IN_SECONDS );
-		// Obergrenze je Konto über alle IPs: darüber darf jede IP nur noch ihre erste Anfrage je Stunde für das Konto stellen
-		// (der Besitzer kommt von einer neuen IP weiter an seine Mail; ein Fremder kann die Grenze aber aufbrauchen: Restrisiko, siehe README).
-		$alle  = Blocklist::increment( 'pw:kontoall:' . self::konto_key( $user_login ), HOUR_IN_SECONDS );
-		$eigen = $b <= ( $alle > (int) apply_filters( 'fgs_pw_konto_max', 10 ) ? 1 : 3 );
+		// Obergrenze je Konto über alle IPs: gezählt werden nur tatsächlich gesendete Mails, eine einzelne IP kann sie also nie allein aufbrauchen.
+		// Darüber darf jede IP nur noch ihre erste Anfrage je Stunde für das Konto stellen (Restrisiko: siehe README).
+		$kkey  = 'pw:kontoall:' . self::konto_key( $user_login );
+		$max   = (int) apply_filters( 'fgs_pw_konto_max', 10 );
+		$eigen = $b <= ( Blocklist::count( $kkey ) >= $max ? 1 : 3 );
 		if ( $a <= 5 && $eigen ) {
+			Blocklist::increment( $kkey, HOUR_IN_SECONDS );
 			return true;
 		}
 		if ( 6 === $a || 4 === $b ) {

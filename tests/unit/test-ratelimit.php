@@ -125,6 +125,14 @@ check( false === $g->pw_reset_allowed( 'viele' ), 'über der kontoweiten Grenze 
 add_filter( 'fgs_pw_konto_max', function () { return 100; } );
 check( true === $g->pw_reset_allowed( 'viele' ), 'Filter fgs_pw_konto_max hebt die Grenze an' );
 $GLOBALS['__filters'] = array();
+IP::set_for_testing( '203.0.113.5' );
+for ( $i = 0; $i < 50; $i++ ) { $g->pw_reset_allowed( 'einzel' ); }
+check( 3 === Blocklist::count( 'pw:kontoall:' . 'neinzel' ), 'eine IP mit 50 Anfragen verbraucht die kontoweite Grenze nicht (nur gesendete Mails zählen: 3)' );
+for ( $i = 1; $i <= 10; $i++ ) { IP::set_for_testing( '203.0.113.' . ( 100 + $i ) ); $g->pw_reset_allowed( 'zehn' ); }
+check( 10 === Blocklist::count( 'pw:kontoall:' . 'nzehn' ), '10 verschiedene IPs mit je 1 Anfrage erreichen die Grenze' );
+IP::set_for_testing( '203.0.113.1' );
+$g->pw_reset_allowed( 'zehn' );
+check( false === $g->pw_reset_allowed( 'zehn' ), 'danach darf eine weitere IP nur noch ihre erste Anfrage' );
 set_opt( array( 'waf_mode' => 'learning' ) );
 IP::set_for_testing( '198.51.100.10' );
 $ok = 0; for ( $i = 0; $i < 8; $i++ ) { if ( $g->pw_reset_allowed( 'b' . $i ) ) { $ok++; } }
