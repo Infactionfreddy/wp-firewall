@@ -12,9 +12,17 @@
 	function ticks( max ) { var p = Math.pow( 10, Math.floor( Math.log10( ( max / 4 ) || 1 ) ) ), f = ( max / 4 ) / p, st = ( f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10 ) * p, t = [], v; for ( v = 0; v <= Math.ceil( max / st ) * st; v += st ) { t.push( v ); } return t; }
 	/* Tooltip */
 	var tip = document.createElement( 'div' ); tip.className = 'fgso-tip'; document.body.appendChild( tip );
-	root.addEventListener( 'mousemove', function ( e ) { var t = e.target.closest( '[data-tip]' ); if ( ! t ) { tip.style.opacity = 0; return; } tip.innerHTML = t.getAttribute( 'data-tip' ); tip.style.opacity = 1; var x = e.clientX + 14; if ( x + tip.offsetWidth > innerWidth - 8 ) { x = e.clientX - tip.offsetWidth - 14; } tip.style.left = Math.max( 8, x ) + 'px'; tip.style.top = ( e.clientY + 16 ) + 'px'; } );
+	/* Tooltip auch per Tastatur (Fokus), Tippen (Touch) und Escape. Textfassung für Screenreader im aria-label. */
+	var tipShow = function ( t, x, y ) { tip.innerHTML = t.getAttribute( 'data-tip' ); tip.style.opacity = 1; if ( x + tip.offsetWidth > innerWidth - 8 ) { x = x - tip.offsetWidth - 28; } tip.style.left = Math.max( 8, x ) + 'px'; tip.style.top = y + 'px'; };
+	var tipAt = function ( t ) { var r = t.getBoundingClientRect(); tipShow( t, r.left + r.width / 2 + 14, Math.max( 8, r.top + 16 ) ); };
+	tip.setAttribute( 'aria-hidden', 'true' );
+	root.addEventListener( 'mousemove', function ( e ) { var t = e.target.closest( '[data-tip]' ); if ( ! t ) { tip.style.opacity = 0; return; } tipShow( t, e.clientX + 14, e.clientY + 16 ); } );
 	root.addEventListener( 'mouseleave', function () { tip.style.opacity = 0; } );
-	var tipAttr = function ( h ) { return ' data-tip="' + esc( h ) + '"'; };
+	root.addEventListener( 'focusin', function ( e ) { var t = e.target.closest( '[data-tip]' ); if ( t ) { tipAt( t ); } } );
+	root.addEventListener( 'focusout', function () { tip.style.opacity = 0; } );
+	root.addEventListener( 'click', function ( e ) { var t = e.target.closest( '[data-tip]' ); if ( t ) { tipAt( t ); } } );
+	document.addEventListener( 'keydown', function ( e ) { if ( 'Escape' === e.key ) { tip.style.opacity = 0; } } );
+	var tipAttr = function ( h ) { return ' data-tip="' + esc( h ) + '" tabindex="0" role="img" aria-label="' + esc( h.replace( /<br>/g, ', ' ).replace( /<[^>]+>/g, '' ) ) + '"'; };
 	/* Gestapelte Balken + Legende + Tabelle */
 	function stack( id, labels, series, h ) {
 		var el = q( '#' + id ), W = el.clientWidth; if ( ! W ) { return; }

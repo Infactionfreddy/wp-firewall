@@ -84,3 +84,7 @@ td.num, th.num { text-align: right; }
 .fgs-diff .diff-addedline ins { background: #68de7c; text-decoration: none; }
 .fgs-diff .diff-context { color: #8c8f94; }
 .fgs-diff col.content { width: auto; }
+
+/* Handy und Touch: Schaltflächen 44 px hoch, Panels ohne seitliche Überläufe. */
+@media (max-width: 782px) { .fgs-panel .button, .fgs-panel button, .fgs-panel input[type=submit] { min-height: 44px; } .fgs-panel input[type=checkbox] { min-width: 24px; min-height: 24px; } }
+@media (max-width: 480px) { .fgs-panel { padding-left: 12px; padding-right: 12px; overflow-wrap: anywhere; } .fgs-panel table { display: block; overflow-x: auto; } .fgs-checks li { align-items: flex-start; } }

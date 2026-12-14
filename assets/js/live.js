@@ -3,7 +3,7 @@
 	var C = window.fgsLive, root = document.getElementById( 'fgso-live' );
 	if ( ! C || ! root ) { return; }
 	var esc = function ( s ) { return String( s ).replace( /[&<>"']/g, function ( c ) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ c ]; } ); };
-	var body = document.getElementById( 'fgsl-body' ), leer = document.getElementById( 'fgsl-leer' ), fehler = document.getElementById( 'fgsl-fehler' ), pauseBtn = document.getElementById( 'fgsl-pause' );
+	var body = document.getElementById( 'fgsl-body' ), leer = document.getElementById( 'fgsl-leer' ), fehler = document.getElementById( 'fgsl-fehler' ), pauseBtn = document.getElementById( 'fgsl-pause' ), ansage = document.getElementById( 'fgsl-ansage' );
 	var KL = { gast: [ 'Gast', 'var(--gast)' ], kunde: [ 'Kunde', 'var(--kunde)' ], admin: [ 'Admin', 'var(--admin)' ], angemeldet: [ 'Angemeldet', 'var(--ink2)' ], unbekannt: [ 'unbekannt', 'var(--ink2)' ] };
 	var filter = 'alle', nach = 0, pause = false, timer = null, zeilen = [];
 	function zeit( t ) { return new Date( t * 1000 ).toLocaleTimeString( C.locale || 'de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' } ); }
@@ -37,7 +37,7 @@
 			hole( true );
 		} );
 	} );
-	pauseBtn.addEventListener( 'click', function () { pause = ! pause; pauseBtn.textContent = pause ? 'Fortsetzen' : 'Pausieren'; if ( ! pause ) { hole( false ); } } );
+	pauseBtn.addEventListener( 'click', function () { pause = ! pause; pauseBtn.textContent = pause ? 'Fortsetzen' : 'Pausieren'; pauseBtn.setAttribute( 'aria-pressed', pause ? 'true' : 'false' ); if ( ansage ) { ansage.textContent = pause ? 'Live-Ansicht pausiert' : 'Live-Ansicht läuft'; } if ( ! pause ) { hole( false ); } } );
 	document.addEventListener( 'visibilitychange', function () { if ( ! document.hidden && ! pause ) { hole( false ); } } );
 	hole( true ); takt();
 }() );

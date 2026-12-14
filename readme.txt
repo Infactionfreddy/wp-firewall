@@ -63,6 +63,7 @@ fgs_waf_rules, fgs_waf_skip_request, fgs_waf_bypass_capability, fgs_ip_allowlist
 == Changelog ==
 
 = 1.4.0 =
+* Oberfläche: Tooltips per Tastatur, Live-Tabelle mit Ansage für Screenreader, Touch-Ziele 44 px, Handy-Ansicht ab 480 px.
 * Fehlerverhalten: Infrastrukturfehler lassen die Seite weiterlaufen (Vermerk + höchstens eine Mail/Tag), Engine-Fehler blockieren; Gesundheitskarte und Widget-Warnung; schlankere Zähler (Objekt-Cache) und Bereichssperren.
 * Mitarbeiter (Redaktion, Shop-Manager) werden nie über die IP ausgesperrt; nur die XSS-Regeln sind auf Redaktionspfaden gelockert, SQL-/Code-Regeln gelten auch für Admins.
 * Allowlist/Proxy-Liste: ungültige und zu breite Einträge (z. B. 0.0.0.0/0) werden abgelehnt; „Meine IP“ nur mit eingestellter IP-Quelle; Knopf „Vor dem Scharfschalten prüfen“.
