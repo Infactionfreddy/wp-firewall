@@ -17,7 +17,7 @@ class Selbstcheck {
 	/**
 	 * Prüfungen ausführen.
 	 *
-	 * @param array $opts loader (bool: Frühstart-Loader installiert), config (string|null: Inhalt der wp-config.php; wird nur nach dem Namen der Notaus-Konstante durchsucht).
+	 * @param array $opts konten (Rolle => Anzahl, optional), loader (bool: Frühstart-Loader installiert), config (string|null: Inhalt der wp-config.php; wird nur nach dem Namen der Notaus-Konstante durchsucht).
 	 * @return array[] Zeilen [ 'ok'|'warn'|'bad', Text ].
 	 */
 	public static function lauf( array $opts = array() ) {
@@ -47,7 +47,78 @@ class Selbstcheck {
 		} else {
 			$rows[] = array( 'warn', 'Notaus-Zeile fehlt in der wp-config.php. Empfohlen: // define( \'FGS_DISABLE_FIREWALL\', true );' );
 		}
+		if ( isset( $opts['konten'] ) ) {
+			$rows[] = self::konten_zeile( (array) $opts['konten'] );
+		}
 		return $rows;
+	}
+
+	/**
+	 * Konten, die ein Backend-Recht haben (z. B. edit_shop_orders), aber keines der freien Rechte der Kunden-Regeln K1/K2.
+	 * Reine Rechnung (testbar); Kunden und Abonnenten (nur „read“) zählen nicht.
+	 *
+	 * @param array[] $users Je Konto roles (Rollen-Schlüssel) und caps (Recht => bool).
+	 * @param string[] $frei Freie Rechte (Klassenregeln::frei_caps()).
+	 * @return int[] Rolle => Anzahl.
+	 */
+	public static function konten_ohne_backend_recht( array $users, array $frei ) {
+		$out = array();
+		foreach ( $users as $u ) {
+			$caps = (array) ( $u['caps'] ?? array() );
+			$rol  = (array) ( $u['roles'] ?? array() );
+			foreach ( $frei as $f ) {
+				if ( ! empty( $caps[ $f ] ) ) {
+					continue 2;
+				}
+			}
+			$eigene = false;
+			foreach ( $caps as $cap => $ok ) {
+				if ( $ok && ! in_array( (string) $cap, array_merge( $rol, array( 'read', 'level_0' ) ), true ) ) {
+					$eigene = true;
+					break;
+				}
+			}
+			if ( $eigene ) {
+				$name = $rol ? (string) reset( $rol ) : '(ohne Rolle)';
+				$out[ $name ] = ( $out[ $name ] ?? 0 ) + 1;
+			}
+		}
+		arsort( $out );
+		return $out;
+	}
+
+	/**
+	 * Zeile für den Scharf-Check (nur Zahl und Rollennamen).
+	 *
+	 * @param int[] $rollen Rolle => Anzahl.
+	 * @return array [ 'ok'|'warn', Text ]
+	 */
+	public static function konten_zeile( array $rollen ) {
+		$n = array_sum( $rollen );
+		if ( ! $n ) {
+			return array( 'ok', 'Keine Konten mit Backend-Recht ohne die freien Rechte der Kunden-Regeln K1/K2.' );
+		}
+		$t = array();
+		foreach ( $rollen as $r => $c ) {
+			$t[] = $r . ' ' . $c;
+		}
+		return array( 'warn', sprintf( '%d Konten ohne Backend-Recht (z. B. nur edit_shop_orders), die im Schutzmodus von den Kunden-Regeln K1/K2 betroffen wären (Rollen: %s). Rechte über den Filter fgs_klassen_frei_caps freigeben oder Rolle anpassen.', $n, implode( ', ', $t ) ) );
+	}
+
+	/**
+	 * Konten sammeln (höchstens 500, nur Rollen und Rechte, keine Namen oder Mailadressen).
+	 *
+	 * @return int[] Rolle => Anzahl.
+	 */
+	public static function konten_sammeln() {
+		$users = array();
+		foreach ( get_users( array( 'number' => 500, 'fields' => 'ID' ) ) as $id ) {
+			$u = get_userdata( (int) $id );
+			if ( $u ) {
+				$users[] = array( 'roles' => array_values( (array) $u->roles ), 'caps' => (array) $u->allcaps );
+			}
+		}
+		return self::konten_ohne_backend_recht( $users, Klassenregeln::frei_caps() );
 	}
 
 	/**
@@ -59,6 +130,7 @@ class Selbstcheck {
 		$cfg = file_exists( ABSPATH . 'wp-config.php' ) ? ABSPATH . 'wp-config.php' : dirname( ABSPATH ) . '/wp-config.php';
 		return array(
 			'loader' => defined( 'WPMU_PLUGIN_DIR' ) && file_exists( WPMU_PLUGIN_DIR . '/' . Admin::LOADER ),
+			'konten' => self::konten_sammeln(),
 			'config' => is_readable( $cfg ) ? (string) file_get_contents( $cfg ) : null, // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		);
 	}

@@ -68,17 +68,23 @@ class Klassenregeln {
 	}
 
 	/**
+	 * Rechte, die von den Kunden-Regeln K1/K2 ausnehmen (Filter fgs_klassen_frei_caps).
+	 *
+	 * @return string[]
+	 */
+	public static function frei_caps() {
+		$caps = array( 'manage_options', 'edit_posts', 'manage_woocommerce' );
+		return function_exists( 'apply_filters' ) ? array_values( (array) apply_filters( 'fgs_klassen_frei_caps', $caps ) ) : $caps;
+	}
+
+	/**
 	 * Hat der Benutzer Rechte, die ihn von den Kunden-Regeln ausnehmen? Eigene Rollen (Lager, Lieferant): Filter fgs_klassen_frei_caps.
 	 *
 	 * @param array $user_caps Fähigkeiten (Schlüssel => bool).
 	 * @return bool
 	 */
 	private static function ist_privilegiert( $user_caps ) {
-		$caps = array( 'manage_options', 'edit_posts', 'manage_woocommerce' );
-		if ( function_exists( 'apply_filters' ) ) {
-			$caps = (array) apply_filters( 'fgs_klassen_frei_caps', $caps );
-		}
-		foreach ( $caps as $cap ) {
+		foreach ( self::frei_caps() as $cap ) {
 			if ( ! empty( $user_caps[ $cap ] ) ) {
 				return true;
 			}
@@ -146,7 +152,7 @@ class Klassenregeln {
 	 */
 	private function aktuelle_caps() {
 		$out = array( 'logged_in' => function_exists( 'is_user_logged_in' ) && is_user_logged_in() );
-		foreach ( (array) apply_filters( 'fgs_klassen_frei_caps', array( 'manage_options', 'edit_posts', 'manage_woocommerce' ) ) as $cap ) {
+		foreach ( self::frei_caps() as $cap ) {
 			$out[ $cap ] = current_user_can( $cap );
 		}
 		return $out;
