@@ -64,7 +64,6 @@ class Klassenregeln {
 		return ( defined( 'FGS_DISABLE' ) && FGS_DISABLE )
 			|| ( defined( 'FGS_DISABLE_FIREWALL' ) && FGS_DISABLE_FIREWALL )
 			|| ( defined( 'WP_CLI' ) && WP_CLI )
-			|| wp_doing_cron()
 			|| ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() );
 	}
 
