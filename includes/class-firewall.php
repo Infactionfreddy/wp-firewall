@@ -106,8 +106,7 @@ class Firewall {
 			return;
 		}
 
-		$user_id  = $this->cookie_user_id();
-		$is_admin = $user_id && Settings::get( 'waf_admin_bypass' ) && user_can( $user_id, apply_filters( 'fgs_waf_bypass_capability', 'unfiltered_html' ) );
+		$user_id = $this->cookie_user_id();
 
 		// Rate-Limit für anonyme Besucher.
 		if ( ! $user_id && Settings::get( 'rate_limit_enabled' ) ) { // zählt auch fremd ausgelöste Anfragen: das Limit sperrt keine IP (nur 429 für 60 s), eine Ausnahme ließe sich per Kopfzeile umgehen
@@ -123,26 +122,82 @@ class Firewall {
 			}
 		}
 
-		if ( $is_admin || $this->path_allowed() ) {
+		if ( $this->path_allowed() ) {
 			return;
 		}
 
-		$hit = $this->evaluate( $this->collect_inputs() );
+		// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
+		$skip = self::staff_skip_groups( $this->request_path(), $user_id );
+		$hit  = $this->evaluate( $this->collect_inputs(), array( 'skip_groups' => $skip ) );
 		if ( null === $hit ) {
 			return;
 		}
 
-		$this->handle_hit( $hit, $ip );
+		$this->handle_hit( $hit, $ip, $user_id );
+	}
+
+	/**
+	 * Gruppen, die für das angemeldete Konto auf diesem Pfad nicht geprüft werden.
+	 *
+	 * Nur für eine geprüfte Sitzung (cookie_user_id) mit Redaktionsrechten, nur XSS, nur Redaktionspfade.
+	 *
+	 * @param string $path    Anfragepfad.
+	 * @param int    $user_id Geprüfte Benutzer-ID, 0 = Gast.
+	 * @return string[]
+	 */
+	public static function staff_skip_groups( $path, $user_id ) {
+		if ( ! $user_id || ! Settings::get( 'waf_admin_bypass' ) ) {
+			return array();
+		}
+		$staff = false;
+		foreach ( (array) apply_filters( 'fgs_klassen_frei_caps', array( 'manage_options', 'edit_posts', 'manage_woocommerce' ) ) as $cap ) {
+			if ( user_can( $user_id, $cap ) ) {
+				$staff = true;
+				break;
+			}
+		}
+		if ( ! $staff ) {
+			return array();
+		}
+		$path = self::normalize_path( (string) $path );
+		if ( false !== strpos( $path . '/', '/wp-json/wp/v2/' ) ) {
+			return array( 'xss' );
+		}
+		foreach ( array( '/wp-admin/post.php', '/wp-admin/post-new.php', '/wp-admin/admin-ajax.php' ) as $file ) {
+			if ( substr( $path, -strlen( $file ) ) === $file ) {
+				return array( 'xss' );
+			}
+		}
+		return array();
 	}
 
 	/**
 	 * Treffer behandeln (blockieren oder im Lernmodus protokollieren).
 	 *
-	 * @param array  $hit Treffer.
-	 * @param string $ip  IP.
+	 * @param array  $hit     Treffer.
+	 * @param string $ip      IP.
+	 * @param int    $user_id Geprüfte Benutzer-ID, 0 = Gast.
 	 */
-	private function handle_hit( array $hit, $ip ) {
-		$data = array(
+	private function handle_hit( array $hit, $ip, $user_id = 0 ) {
+		if ( 'block' === $this->hit_outcome( $hit, $ip, $user_id ) ) {
+			do_action( 'fgs_waf_blocked', $hit, $ip );
+			$this->deny( 403, 'Die Anfrage wurde von der Firewall blockiert.', 0, $hit['id'] );
+		}
+	}
+
+	/**
+	 * Protokollieren und zählen; liefert, was mit der Anfrage geschehen soll.
+	 *
+	 * Angemeldete Konten zählen nie gegen die IP (sonst sperrt ein Mitarbeiter das ganze Büro aus).
+	 *
+	 * @param array  $hit     Treffer.
+	 * @param string $ip      IP.
+	 * @param int    $user_id Geprüfte Benutzer-ID, 0 = Gast.
+	 * @return string 'learn' oder 'block'.
+	 */
+	public function hit_outcome( array $hit, $ip, $user_id = 0 ) {
+		$user_id = (int) $user_id;
+		$data    = array(
 			'rule'   => $hit['id'],
 			'target' => $hit['target'],
 			'param'  => mb_substr( $hit['param'], 0, 100 ),
@@ -154,9 +209,14 @@ class Firewall {
 		if ( 'learning' === Settings::get( 'waf_mode' ) ) {
 			// Pro IP+Regel höchstens einmal je 10 Minuten protokollieren.
 			if ( 1 === Blocklist::increment( 'learn:' . $ip . ':' . $hit['id'], 600 ) ) {
-				Log::add( 'waf_learn', sprintf( 'Regel %s (%s) würde blockieren', $hit['id'], $hit['desc'] ), array( 'severity' => Log::INFO, 'user_id' => 0, 'data' => $data ) );
+				Log::add( 'waf_learn', sprintf( 'Regel %s (%s) würde blockieren', $hit['id'], $hit['desc'] ), array( 'severity' => Log::INFO, 'user_id' => $user_id, 'data' => $data ) );
 			}
-			return;
+			return 'learn';
+		}
+
+		if ( $user_id ) {
+			Log::add( 'waf_block', sprintf( 'Konto %d löst Regel %s aus: %s', $user_id, $hit['id'], $hit['desc'] ), array( 'severity' => Log::WARNING, 'user_id' => $user_id, 'data' => $data ) );
+			return 'block';
 		}
 
 		$fremd = IP::fremd_ausgeloest();
@@ -174,9 +234,7 @@ class Firewall {
 				Blocklist::add( $ip, 'waf', (int) Settings::get( 'block_duration' ), 'Automatisch: wiederholte Firewall-Treffer' );
 			}
 		}
-
-		do_action( 'fgs_waf_blocked', $hit, $ip );
-		$this->deny( 403, 'Die Anfrage wurde von der Firewall blockiert.', 0, $hit['id'] );
+		return 'block';
 	}
 
 	/**
@@ -341,10 +399,12 @@ class Firewall {
 	 * Prüft gesammelte Eingaben gegen die aktiven Regeln.
 	 *
 	 * @param array $inputs target => [ param => value ].
+	 * @param array $ctx    Optional: skip_groups (Regelgruppen, die für diese Anfrage entfallen).
 	 * @return array|null Treffer.
 	 */
-	public function evaluate( array $inputs ) {
+	public function evaluate( array $inputs, array $ctx = array() ) {
 		$disabled = array_map( 'strtoupper', Settings::lines( 'waf_disabled_rules' ) );
+		$skip     = isset( $ctx['skip_groups'] ) ? (array) $ctx['skip_groups'] : array();
 		$groups   = array(
 			'sqli'      => Settings::get( 'waf_sqli' ),
 			'xss'       => Settings::get( 'waf_xss' ),
@@ -355,7 +415,7 @@ class Firewall {
 		);
 
 		foreach ( self::rules() as $rule ) {
-			if ( empty( $groups[ $rule['group'] ] ) || in_array( $rule['id'], $disabled, true ) ) {
+			if ( empty( $groups[ $rule['group'] ] ) || in_array( $rule['group'], $skip, true ) || in_array( $rule['id'], $disabled, true ) ) {
 				continue;
 			}
 			foreach ( $rule['targets'] as $target ) {
@@ -590,13 +650,23 @@ class Firewall {
 	}
 
 	/**
+	 * Normalisierter Pfad der aktuellen Anfrage (ohne Query).
+	 *
+	 * @return string
+	 */
+	private function request_path() {
+		$uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		return self::normalize_path( (string) strtok( $uri, '?' ) );
+	}
+
+	/**
 	 * Pfad-Ausnahmen (z. B. Zahlungsanbieter-Webhooks).
 	 *
 	 * @return bool
 	 */
 	private function path_allowed() {
 		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$path = self::normalize_path( (string) strtok( $uri, '?' ) );
+		$path = $this->request_path();
 		foreach ( Settings::lines( 'waf_allow_paths' ) as $prefix ) {
 			$prefix = self::normalize_path( $prefix );
 			if ( '/' === $prefix || '' === $prefix ) {

@@ -2,6 +2,11 @@
 
 Alle relevanten Änderungen an WP Firewall & Anmeldeschutz (bis 1.0.2 „FG Shield“). Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [1.4.0] – 2026-12-14
+
+### Neu
+- Mitarbeiter nie aussperren: Treffer angemeldeter Konten zählen nicht gegen die IP, sondern stehen als „Konto X löst Regel Y aus“ im Protokoll. Die Befreiung `waf_admin_bypass` lockert nur noch die XSS-Gruppe auf Redaktionspfaden (REST `wp/v2`, `post.php`, `admin-ajax.php`); SQLi, LFI, RCE, Dateien und Pfade gelten auch für Administratoren. Berechtigung über den Filter `fgs_klassen_frei_caps` statt `unfiltered_html`.
+
 ## [1.3.0] – 2026-12-10
 
 ### Neu

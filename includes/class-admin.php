@@ -509,7 +509,7 @@ class Admin {
 				array( 'waf_rce', 'checkbox', 'Code- und Befehlsinjektion, Log4Shell, Deserialisierung' ),
 				array( 'waf_scanner', 'checkbox', 'Angriffswerkzeuge (sqlmap, WPScan, Nikto …) – sofortige Sperre' ),
 				array( 'waf_sensitive', 'checkbox', 'Zugriffe auf sensible Pfade (.env, .git, Backups, PHP in Uploads)' ),
-				array( 'waf_admin_bypass', 'checkbox', 'Angemeldete Administratoren/Redakteure nicht prüfen', 'Verhindert Fehlalarme beim Bearbeiten von Seiten mit HTML/Code.' ),
+				array( 'waf_admin_bypass', 'checkbox', 'Redakteure: HTML beim Bearbeiten erlauben', 'Lockert nur die XSS-Regeln beim Bearbeiten von Beiträgen. SQL-, Datei- und Code-Regeln gelten für alle.' ),
 				array( 'waf_disabled_rules', 'textarea', 'Deaktivierte Regeln', 'Regel-IDs aus dem Protokoll, eine pro Zeile (z. B. XSS-004).' ),
 				array( 'waf_allow_paths', 'textarea', 'Ausgenommene Pfade', 'URL-Präfixe, eine pro Zeile (z. B. /wc-api/ für Zahlungs-Webhooks, falls nötig).' ),
 				array( 'section', 'Automatische Sperren & Limits' ),
