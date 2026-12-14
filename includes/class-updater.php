@@ -472,7 +472,7 @@ class Updater {
 			}
 			if ( class_exists( '\PclZip' ) ) {
 				$pcl = new \PclZip( $zip );
-				$res = $pcl->extract( PCLZIP_OPT_BY_NAME, 'wp-firewall/wp-firewall.php', PCLZIP_OPT_EXTRACT_AS_STRING );
+				$res = call_user_func_array( array( $pcl, 'extract' ), array( PCLZIP_OPT_BY_NAME, 'wp-firewall/wp-firewall.php', PCLZIP_OPT_EXTRACT_AS_STRING ) ); // PclZip nimmt variable Argumente
 				if ( is_array( $res ) && isset( $res[0]['content'] ) ) {
 					$head = substr( (string) $res[0]['content'], 0, 4096 );
 				}
