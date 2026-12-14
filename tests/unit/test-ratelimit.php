@@ -93,6 +93,17 @@ for ( $i = 1; $i <= 8; $i++ ) { $g->register_failure( 'lena' ); }
 check( array() === $GLOBALS['__pausen'] && in_array( 'login_konto_bremse', Log::events(), true ), 'Lernmodus: keine Wartezeit, nur Protokoll' );
 $GLOBALS['__filters'] = array();
 
+echo "Kontoweiter Zähler (nur melden):\n";
+$GLOBALS['__pausen'] = array(); $GLOBALS['__transients'] = array();
+set_opt( array( 'waf_mode' => 'protect', 'login_max_failures' => 100 ) );
+add_filter( 'fgs_login_pause', function () { return false; } );
+for ( $i = 1; $i <= 40; $i++ ) { IP::set_for_testing( '192.0.2.' . $i ); $g->register_failure( 'verteilt' ); }
+$n = count( array_filter( Log::$rows, function ( $r ) { return false !== strpos( $r['message'], 'vielen IPs' ); } ) );
+check( 1 === $n && ! empty( $GLOBALS['__transients']['fgs_konto_auffaellig'] ), 'ab 30 Fehlversuchen über viele IPs: genau eine Warnung + Admin-Hinweis' );
+IP::set_for_testing( '192.0.2.250' );
+check( $user === $g->authenticate( $user, 'verteilt', 'richtig' ), 'richtiges Passwort wird auch dann nicht abgelehnt' );
+$GLOBALS['__filters'] = array();
+
 echo "Passwort vergessen:\n";
 set_opt( array( 'waf_mode' => 'protect' ) );
 IP::set_for_testing( '198.51.100.9' );
@@ -106,6 +117,14 @@ check( false === $g->pw_filter( true, 'maria' ), 'diese IP: Mail unterdrückt (A
 IP::set_for_testing( '198.51.100.21' );
 check( true === $g->pw_filter( true, 'maria' ), 'andere IP: Konto-Postfach bekommt weiter Mails (kein Fremd-Aussperren)' );
 check( false === $g->pw_filter( false, 'maria' ), 'Filter fügt nie selbst eine Mail hinzu' );
+set_opt( array( 'waf_mode' => 'protect' ) );
+$ok = 0; for ( $i = 1; $i <= 14; $i++ ) { IP::set_for_testing( '192.0.3.' . $i ); if ( $g->pw_reset_allowed( 'viele' ) ) { $ok++; } }
+check( 14 === $ok, 'jede neue IP bekommt ihre erste Anfrage durch (Besitzer kommt an seine Mail)' );
+IP::set_for_testing( '192.0.3.1' );
+check( false === $g->pw_reset_allowed( 'viele' ), 'über der kontoweiten Grenze (10/h): zweite Anfrage derselben IP abgelehnt (gleiche neutrale Antwort, keine Mail)' );
+add_filter( 'fgs_pw_konto_max', function () { return 100; } );
+check( true === $g->pw_reset_allowed( 'viele' ), 'Filter fgs_pw_konto_max hebt die Grenze an' );
+$GLOBALS['__filters'] = array();
 set_opt( array( 'waf_mode' => 'learning' ) );
 IP::set_for_testing( '198.51.100.10' );
 $ok = 0; for ( $i = 0; $i < 8; $i++ ) { if ( $g->pw_reset_allowed( 'b' . $i ) ) { $ok++; } }

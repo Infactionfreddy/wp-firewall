@@ -160,6 +160,13 @@ class Login_Guard {
 		if ( '' === trim( (string) $username ) ) {
 			return;
 		}
+		// Kontoweiter Zähler über alle IPs: nur melden (Protokoll + Hinweis), nie ablehnen oder verzögern.
+		$alle = Blocklist::increment( 'lfa:' . self::konto_key( $username ), (int) Settings::get( 'login_window' ) );
+		if ( $alle === (int) apply_filters( 'fgs_login_konto_max', 30 ) ) {
+			$text = sprintf( 'Konto wird von vielen IPs angegriffen (%d Fehlversuche im Zeitfenster)', $alle );
+			Log::add( 'login_konto_bremse', $text, array( 'severity' => Log::WARNING, 'user_id' => 0, 'username' => $username ) );
+			set_transient( 'fgs_konto_auffaellig', array( 'id' => 0, 'zeit' => time(), 'text' => $text ), DAY_IN_SECONDS );
+		}
 		$n     = Blocklist::increment( 'lfu:' . self::konto_key( $username ) . ':' . IP::get(), (int) Settings::get( 'login_window' ) );
 		$delay = self::delay_seconds( $n );
 		if ( $delay < 1 ) {
@@ -191,7 +198,11 @@ class Login_Guard {
 		}
 		$a = Blocklist::increment( 'pw:ip:' . $ip, HOUR_IN_SECONDS );
 		$b = Blocklist::increment( 'pw:konto:' . self::konto_key( $user_login ) . ':' . $ip, HOUR_IN_SECONDS );
-		if ( $a <= 5 && $b <= 3 ) {
+		// Obergrenze je Konto über alle IPs: darüber darf jede IP nur noch ihre erste Anfrage je Stunde für das Konto stellen
+		// (der Besitzer kommt von einer neuen IP weiter an seine Mail; ein Fremder kann die Grenze aber aufbrauchen: Restrisiko, siehe README).
+		$alle  = Blocklist::increment( 'pw:kontoall:' . self::konto_key( $user_login ), HOUR_IN_SECONDS );
+		$eigen = $b <= ( $alle > (int) apply_filters( 'fgs_pw_konto_max', 10 ) ? 1 : 3 );
+		if ( $a <= 5 && $eigen ) {
 			return true;
 		}
 		if ( 6 === $a || 4 === $b ) {

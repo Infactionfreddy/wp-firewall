@@ -59,3 +59,7 @@ GPL-2.0-or-later · © infactionfreddy
 ## Hinweis: Sperren und Sec-Fetch-Site
 
 Treffer von fremden Seiten (Sec-Fetch-Site cross-site/same-site) sperren nie eine IP und beenden nie Sitzungen; sie werden nur gezählt (`wafx:`) und gemeldet. Bekanntes Restrisiko: Browser ohne diese Kopfzeile (Safari vor 16.4) gelten als nicht fremd.
+
+## Restrisiko: „Passwort vergessen“
+
+Je Konto gilt zusätzlich eine Grenze über alle IPs (Standard 10 pro Stunde, Filter `fgs_pw_konto_max`). Darüber darf jede IP nur noch ihre erste Anfrage je Stunde für das Konto stellen. Ein Fremder mit vielen IPs kann diese 10 aufbrauchen; der Besitzer bekommt dann trotzdem eine Mail, solange seine IP noch keine Anfrage für das Konto gestellt hat. Die Antwort ist immer dieselbe (kein Konten-Orakel).
