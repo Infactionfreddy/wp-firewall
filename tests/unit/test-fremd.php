@@ -47,7 +47,10 @@ foreach ( array( 'cross-site', 'Cross-Site' ) as $h ) {
 	check( false !== strpos( implode( '|', $GLOBALS['__log'] ), 'fremd ausgelöst' ), "$h: Log vermerkt fremd ausgelöst" );
 }
 neu( 'cross-site' ); waf( $fw, $scan );
-check( ! gesperrt(), 'cross-site: Scanner-Treffer sperrt nicht' );
+check( gesperrt(), 'cross-site: Scanner-Treffer sperrt sofort (Header-Fälschung hilft nicht)' );
+neu( 'cross-site' );
+for ( $i = 0; $i < 100; $i++ ) { waf( $fw, $hit ); }
+check( ! gesperrt() && 0 === ( $GLOBALS['__bl']['count']['wafx:203.0.113.7'] ?? 0 ), 'cross-site: 100 normale Treffer sperren nie, kein Zähler' );
 foreach ( array( null, 'same-origin', 'none', 'same-site' ) as $h ) {
 	neu( $h );
 	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $hit ); }

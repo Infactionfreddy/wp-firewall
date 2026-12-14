@@ -339,12 +339,40 @@ class Log {
 	 */
 	private static function privacy_rows( $email ) {
 		global $wpdb;
+		$user = get_user_by( 'email', $email );
+		$q    = self::privacy_where( $email, $user ? (string) $user->user_login : '', $user ? (int) $user->ID : 0 );
+		if ( null === $q ) {
+			return array();
+		}
 		$table = $wpdb->prefix . 'fgs_log';
-		$user  = get_user_by( 'email', $email );
-		$id    = $user ? (int) $user->ID : 0;
-		$login = $user ? (string) $user->user_login : '';
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, created, event, message, username, ip FROM {$table} WHERE username IN (%s, %s) OR (user_id = %d AND %d > 0) ORDER BY id DESC LIMIT 500", $email, $login, $id, $id ), ARRAY_A );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, created, event, message, username, ip FROM {$table} WHERE " . $q[0] . ' ORDER BY id DESC LIMIT 500', $q[1] ), ARRAY_A );
+	}
+
+	/**
+	 * WHERE-Bedingung für Auskunft/Löschung: nur Bedingungen für vorhandene Angaben, nie ein leerer Vergleich (der fremde Zeilen träfe).
+	 *
+	 * @param string $email E-Mail-Adresse.
+	 * @param string $login Benutzername des Kontos ('' = kein Konto).
+	 * @param int    $id    Benutzer-ID (0 = kein Konto).
+	 * @return array|null [ SQL-Fragment, Parameter ] oder null, wenn nichts zugeordnet werden kann.
+	 */
+	public static function privacy_where( $email, $login, $id ) {
+		$cond   = array();
+		$params = array();
+		if ( '' !== (string) $email ) {
+			$cond[]   = 'username = %s';
+			$params[] = (string) $email;
+		}
+		if ( '' !== (string) $login ) {
+			$cond[]   = 'username = %s';
+			$params[] = (string) $login;
+		}
+		if ( (int) $id > 0 ) {
+			$cond[]   = 'user_id = %d';
+			$params[] = (int) $id;
+		}
+		return $cond ? array( '(' . implode( ' OR ', $cond ) . ')', $params ) : null;
 	}
 
 	/**

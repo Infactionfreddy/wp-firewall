@@ -281,16 +281,14 @@ class Firewall {
 		$fremd = IP::fremd_ausgeloest();
 		$this->log_block( $hit, $ip, $data, $fremd );
 
-		// Browser-Anfragen von fremden Seiten (Sec-Fetch-Site: cross-site) zählen in einen eigenen Zähler mit höherer Schwelle
-		// (Review #222: eine fremde Seite soll Besucher nicht per Bild-Tag aussperren; das Merkmal selbst kann aber jeder Nicht-Browser senden).
+		// Von fremden Seiten ausgelöste Browser-Anfragen (Sec-Fetch-Site: cross-site) werden blockiert und protokolliert, speisen aber nie die IP-Sperre
+		// (Review #222: sonst sperrt eine fremde Seite per Bild-Tag Team und Kunden aus). Scanner-Treffer (User-Agent, nicht per Bild-Tag auslösbar)
+		// sperren sofort, auch mit gefälschtem Header; so bringt das Fälschen von Sec-Fetch-Site Werkzeugen nichts außer einer ungezählten 403.
 		if ( Settings::get( 'waf_autoblock' ) ) {
-			$hits = Blocklist::increment( ( $fremd ? 'wafx:' : 'waf:' ) . $ip, (int) Settings::get( 'waf_autoblock_window' ) );
-			// Scanner-Signaturen und sensible Pfade zählen stärker.
-			$threshold = (int) Settings::get( 'waf_autoblock_hits' ) * ( $fremd ? 5 : 1 );
-			if ( in_array( $hit['group'], array( 'scanner' ), true ) && ! $fremd ) {
-				$threshold = 1;
-			}
-			if ( $hits >= $threshold ) {
+			$scanner = 'scanner' === $hit['group'];
+			$hits    = ( $fremd && ! $scanner ) ? 0 : Blocklist::increment( 'waf:' . $ip, (int) Settings::get( 'waf_autoblock_window' ) );
+			$limit   = $scanner ? 1 : (int) Settings::get( 'waf_autoblock_hits' );
+			if ( $hits > 0 && $hits >= $limit ) {
 				Blocklist::add( $ip, 'waf', (int) Settings::get( 'block_duration' ), 'Automatisch: wiederholte Firewall-Treffer' );
 			}
 		}
