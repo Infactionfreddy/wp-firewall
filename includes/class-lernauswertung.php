@@ -128,7 +128,7 @@ class Lernauswertung {
 		if ( '' !== $feld ) {
 			$z = $regel . '@' . $feld;
 			if ( '' === self::pruefe_zeile( $z ) ) {
-				$out[] = array( 'zeile' => $z, 'hinweis' => 'nur Regel ' . $regel . ', aber dieses Feld auf allen Seiten' );
+				$out[] = array( 'zeile' => $z, 'hinweis' => 'nur Regel ' . $regel . ', aber dieses Feld auf ALLEN Seiten. Achtung: Treffer können von Fremden ausgelöst sein, nur nach Prüfung im Protokoll übernehmen' );
 			}
 		}
 		return $out;
@@ -165,7 +165,7 @@ class Lernauswertung {
 		}
 		// Ein Pfad gilt als Präfix für alles darunter: Sammelpfade und einzelne Ordner nie ausnehmen.
 		$seg = array_values( array_filter( explode( '/', $spec ), 'strlen' ) );
-		if ( in_array( $seg[0], array( 'wp-admin', 'wp-json', 'wp-content', 'wp-includes' ), true ) && count( $seg ) < 3 ) {
+		if ( 'index.php' === $seg[0] || in_array( $seg[0], array( 'wp-admin', 'wp-json', 'wp-content', 'wp-includes' ), true ) && count( $seg ) < 3 ) {
 			return 'Pfad zu allgemein (ganzer Bereich).';
 		}
 		return '';
