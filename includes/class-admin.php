@@ -189,6 +189,10 @@ class Admin {
 		if ( 'dashboard' !== $sid && 'plugins' !== $sid && false === strpos( $sid, 'fg-shield' ) && false === strpos( $sid, 'wp-sicherheit' ) ) {
 			return;
 		}
+		$konto = get_transient( 'fgs_konto_auffaellig' );
+		if ( is_array( $konto ) ) {
+			printf( '<div class="notice notice-warning"><p><strong>WP Firewall:</strong> Konto %1$d löst wiederholt Firewall-Regeln aus. <a href="%2$s">Protokoll prüfen</a></p></div>', (int) $konto['id'], esc_url( $this->url( 'log', array( 'event' => 'konto_auffaellig' ) ) ) );
+		}
 		$proxy = IP::unconfigured_proxy_header();
 		if ( $proxy && ! get_user_meta( get_current_user_id(), 'fgs_dismiss_proxy', true ) ) {
 			printf(

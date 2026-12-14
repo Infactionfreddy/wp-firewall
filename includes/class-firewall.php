@@ -127,7 +127,7 @@ class Firewall {
 		}
 
 		// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
-		$skip = self::staff_skip_groups( $this->raw_request_path(), $user_id, isset( $_GET['rest_route'] ) && is_string( $_GET['rest_route'] ) ? wp_unslash( $_GET['rest_route'] ) : '' ); // phpcs:ignore WordPress.Security
+		$skip = self::staff_skip_groups( $this->raw_request_path(), $user_id, $this->rest_route_param() ); // phpcs:ignore WordPress.Security
 		$hit  = $this->evaluate( $this->collect_inputs(), array( 'skip_groups' => $skip ) );
 		if ( null === $hit ) {
 			return;
@@ -145,7 +145,7 @@ class Firewall {
 	 * @param bool   $fremd Von fremder Seite ausgelöst.
 	 */
 	private function log_block( array $hit, $ip, array $data, $fremd ) {
-		$text = sprintf( 'Regel %s: %s', $hit['id'], $hit['desc'] ) . ( $fremd ? ' (von fremder Seite ausgelöst)' : '' );
+		$text = sprintf( 'Regel %s: %s', $hit['id'], $hit['desc'] ) . ( $fremd ? ' (fremd ausgelöst, eigener Zähler)' : '' );
 		$n    = Blocklist::increment( 'wb:' . $ip . ':' . $hit['id'], 60 );
 		$tkey = 'fgs_wb_' . substr( hash( 'sha256', $ip . '|' . $hit['id'] ), 0, 16 );
 		if ( 1 === $n ) {
@@ -203,11 +203,13 @@ class Firewall {
 		$base   = rtrim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
 		$prefix = function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json';
 		$rest   = $base . '/' . $prefix . '/wp/v2';
-		if ( $raw_path === $rest || 0 === strpos( $raw_path, $rest . '/' ) ) {
-			return array( 'xss' );
+		$route  = (string) $rest_route;
+		if ( '' !== $route ) {
+			// Wie WordPress: rest_route gewinnt vor dem Pfad. Befreit wird nur, wenn die Route selbst /wp/v2/ ist und der Pfad ein REST-Einstieg ist.
+			$entry = $base . '/index.php' === $raw_path || $base . '/' === $raw_path || $raw_path === $rest || 0 === strpos( $raw_path, $rest . '/' );
+			return ( $entry && ! $bad( $route ) && 0 === strpos( $route, '/wp/v2/' ) ) ? array( 'xss' ) : array();
 		}
-		$route = (string) $rest_route;
-		if ( '' !== $route && ( $base . '/index.php' === $raw_path || $base . '/' === $raw_path ) && ! $bad( $route ) && 0 === strpos( $route, '/wp/v2/' ) ) {
+		if ( $raw_path === $rest || 0 === strpos( $raw_path, $rest . '/' ) ) {
 			return array( 'xss' );
 		}
 		foreach ( array( 'post.php', 'post-new.php', 'admin-ajax.php' ) as $file ) {
@@ -235,7 +237,8 @@ class Firewall {
 	/**
 	 * Protokollieren und zählen; liefert, was mit der Anfrage geschehen soll.
 	 *
-	 * Angemeldete Konten zählen nie gegen die IP (sonst sperrt ein Mitarbeiter das ganze Büro aus).
+	 * Angemeldete Konten zählen nie gegen die IP (sonst sperrt ein Mitarbeiter das ganze Büro aus, oder eine Fremdseite per CSRF die IP eines Opfers).
+	 * Übrige (Nicht-Mitarbeiter-)Konten werden je Konto gezählt, bei der Schwelle nur gemeldet (Protokoll, Hinweis), nie automatisch abgemeldet.
 	 *
 	 * @param array  $hit     Treffer.
 	 * @param string $ip      IP.
@@ -261,8 +264,17 @@ class Firewall {
 			return 'learn';
 		}
 
-		if ( $user_id && self::is_staff( $user_id ) ) {
+		// Angemeldete Konten wirken nie auf IP-Zähler oder IP-Sperre: ein Angreifer könnte sonst per Fremdseite Treffer mit dem Cookie
+		// eines Opfers auslösen und dessen IP sperren lassen. Mitarbeiter: nur Protokoll (oben); übrige Konten: je Konto zählen, nur melden.
+		if ( $user_id ) {
+			$site = strtolower( isset( $_SERVER['HTTP_SEC_FETCH_SITE'] ) ? (string) $_SERVER['HTTP_SEC_FETCH_SITE'] : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 			Log::add( 'waf_block', sprintf( 'Konto %d löst Regel %s aus: %s', $user_id, $hit['id'], $hit['desc'] ), array( 'severity' => Log::WARNING, 'user_id' => $user_id, 'data' => $data ) );
+			// Nur Anfragen, die der Browser von der eigenen Seite (oder direkt) sendet; fehlend, same-site oder cross-site zählt nicht (fremd auslösbar).
+			if ( in_array( $site, array( 'same-origin', 'none' ), true ) && Settings::get( 'waf_autoblock' ) && Blocklist::increment( 'waf:user:' . $user_id, (int) Settings::get( 'waf_autoblock_window' ) ) === (int) Settings::get( 'waf_autoblock_hits' ) ) {
+				Log::add( 'konto_auffaellig', sprintf( 'Konto %d löst wiederholt Firewall-Regeln aus (bitte prüfen)', $user_id ), array( 'severity' => Log::CRITICAL, 'user_id' => $user_id ) );
+				set_transient( 'fgs_konto_auffaellig', array( 'id' => $user_id, 'zeit' => time() ), DAY_IN_SECONDS );
+				do_action( 'fgs_waf_account_flagged', $user_id, $hit );
+			}
 			return 'block';
 		}
 
@@ -280,14 +292,6 @@ class Firewall {
 			}
 			if ( $hits >= $threshold ) {
 				Blocklist::add( $ip, 'waf', (int) Settings::get( 'block_duration' ), 'Automatisch: wiederholte Firewall-Treffer' );
-			}
-			// Übrige angemeldete Konten zusätzlich je Konto zählen; bei der Schwelle werden alle Sitzungen des Kontos beendet.
-			if ( $user_id && Blocklist::increment( 'waf:user:' . $user_id, (int) Settings::get( 'waf_autoblock_window' ) ) >= (int) Settings::get( 'waf_autoblock_hits' ) ) {
-				Log::add( 'waf_block', sprintf( 'Konto %d wiederholt auffällig: Sitzungen beendet', $user_id ), array( 'severity' => Log::WARNING, 'user_id' => $user_id ) );
-				if ( class_exists( '\WP_Session_Tokens' ) ) {
-					\WP_Session_Tokens::get_instance( $user_id )->destroy_all();
-				}
-				do_action( 'fgs_waf_account_flagged', $user_id, $hit );
 			}
 		}
 		return 'block';
@@ -706,7 +710,21 @@ class Firewall {
 	}
 
 	/**
-	 * Normalisierter Pfad der aktuellen Anfrage (ohne Query).
+	 * Wert von rest_route aus GET oder POST ('' wenn nicht vorhanden; Nicht-Text gilt als ungültige Route).
+	 *
+	 * @return string
+	 */
+	private function rest_route_param() {
+		foreach ( array( $_GET, $_POST ) as $src ) { // phpcs:ignore WordPress.Security.NonceVerification
+			if ( isset( $src['rest_route'] ) ) {
+				return is_string( $src['rest_route'] ) ? (string) wp_unslash( $src['rest_route'] ) : '/ungültig';
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Roher Pfad der Anfrage (ohne Query).
 	 *
 	 * @return string
 	 */

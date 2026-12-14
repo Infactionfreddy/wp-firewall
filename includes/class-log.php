@@ -45,6 +45,7 @@ class Log {
 			'passkey_failed'     => 'Passkey-Prüfung fehlgeschlagen',
 			'waf_block'          => 'Firewall: Anfrage blockiert',
 			'waf_learn'          => 'Firewall (Lernmodus): Treffer',
+			'konto_auffaellig'   => 'Konto löst wiederholt Firewall-Regeln aus',
 			'klasse_learn'       => 'Benutzerart-Regel würde blockieren',
 			'klasse_block'       => 'Benutzerart-Regel blockiert',
 			'admin_aktion'       => 'Admin-Aktion',

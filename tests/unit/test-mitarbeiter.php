@@ -37,6 +37,11 @@ foreach ( array( '/x/wp-admin/post.php', '/wp-admin/post.php/foo', '/wp-admin/po
 	check( array() === Firewall::staff_skip_groups( $bad, 6 ), 'keine Befreiung: ' . $bad );
 }
 check( array() === Firewall::staff_skip_groups( '/blog', 6, '/wp/v2/posts' ), 'rest_route nur auf index.php' );
+check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 6, '/andere/route' ), 'Pfad wp/v2, aber rest_route=/andere/route: keine Befreiung' );
+check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 6, '/wc/v3/orders' ), 'Pfad wp/v2, rest_route=/wc/v3/orders: keine Befreiung' );
+check( array() === Firewall::staff_skip_groups( '/wp-admin/post.php', 6, '/wp/v2/posts' ), 'post.php mit rest_route: keine Befreiung' );
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 6, '/wp/v2/posts/1' ), 'Pfad und Route beide wp/v2: befreit' );
+check( array() === Firewall::staff_skip_groups( '/index.php', 6, '/ungültig' ), 'ungültige Route (Nicht-Text): keine Befreiung' );
 check( array() === Firewall::staff_skip_groups( '/index.php', 6, '/wp/v2/../../x' ), 'rest_route mit .. abgelehnt' );
 check( array() === Firewall::staff_skip_groups( '/index.php', 6, '/wc/v3/orders' ), 'rest_route anderer Namensraum: keine' );
 $GLOBALS['__home'] = 'https://x.example/shop';
@@ -67,21 +72,33 @@ echo "Konto statt IP:\n";
 $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
 FGShield\IP::set_for_testing( '203.0.113.9' );
 $hit = array( 'id' => 'XSS-004', 'group' => 'xss', 'desc' => 'Gefährliches HTML-Element', 'target' => 'body', 'param' => 'x', 'match' => '<svg' );
+$scan = array( 'id' => 'SCAN-001', 'group' => 'scanner', 'desc' => 'Scanner', 'target' => 'ua', 'param' => 'ua', 'match' => 'sqlmap' );
+unset( $_SERVER['HTTP_SEC_FETCH_SITE'] );
 for ( $i = 0; $i < 6; $i++ ) { check( 'block' === $fw->hit_outcome( $hit, '203.0.113.9', 8 ), 'Shop-Manager-Treffer ' . ( $i + 1 ) . ' wird blockiert' ); }
 check( array() === Blocklist::$added, 'sechs Treffer eines Mitarbeiter-Kontos sperren die IP nicht' );
 check( 0 === Blocklist::count( 'waf:203.0.113.9' ) && 0 === Blocklist::count( 'waf:user:8' ), 'kein Zähler für Mitarbeiter-Konten' );
 check( in_array( 'waf_block', Log::events(), true ) && 8 === Log::$rows[0]['args']['user_id'] && false !== strpos( Log::$rows[0]['message'], 'Konto 8' ), 'Protokoll: "Konto 8 löst Regel ... aus"' );
+echo "Nicht-Mitarbeiter-Konto (Opfer-Cookie):\n";
 Blocklist::clear(); Log::$rows = array();
+foreach ( array( null, 'cross-site', 'same-site' ) as $site ) {
+	unset( $_SERVER['HTTP_SEC_FETCH_SITE'] ); if ( $site ) { $_SERVER['HTTP_SEC_FETCH_SITE'] = $site; }
+	for ( $i = 0; $i < 30; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); $fw->hit_outcome( $scan, '203.0.113.9', 5 ); }
+	check( array() === Blocklist::$added, ( $site ?: 'ohne Header' ) . ': Konto-Treffer sperren nie die IP (auch Scanner nicht)' );
+	check( 0 === Blocklist::count( 'waf:203.0.113.9' ) && 0 === Blocklist::count( 'wafx:203.0.113.9' ) && 0 === Blocklist::count( 'waf:user:5' ), ( $site ?: 'ohne Header' ) . ': kein IP- und kein Konto-Zähler (fremd auslösbar)' );
+}
+$_SERVER['HTTP_SEC_FETCH_SITE'] = 'same-origin';
 for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
-check( 5 === Blocklist::count( 'waf:user:5' ), 'Autor-Konto wird je Konto gezählt' );
-check( in_array( 'waf_block', Log::events(), true ) && false !== strpos( end( Log::$rows )['message'], 'Sitzungen beendet' ), 'Autor-Konto bei Schwelle: Sitzungen beendet (Protokoll)' );
+check( 5 === Blocklist::count( 'waf:user:5' ), 'same-origin: je Konto gezählt' );
+check( in_array( 'konto_auffaellig', Log::events(), true ), 'Schwelle: nur Meldung im Protokoll' );
+check( array() === Blocklist::$added && 0 === Blocklist::count( 'waf:203.0.113.9' ), 'auch dann keine IP-Sperre' );
+check( ! empty( $GLOBALS['__transients']['fgs_konto_auffaellig'] ), 'Admin-Hinweis vorgemerkt' );
+unset( $_SERVER['HTTP_SEC_FETCH_SITE'] );
 Blocklist::clear();
 for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 0 ); }
 check( 1 === count( Blocklist::$added ), 'fünf Treffer als Gast sperren die IP (unverändert)' );
 Blocklist::clear();
-$scan = array( 'id' => 'SCAN-001', 'group' => 'scanner', 'desc' => 'Scanner', 'target' => 'ua', 'param' => 'ua', 'match' => 'sqlmap' );
 $fw->hit_outcome( $scan, '203.0.113.9', 0 );
-check( 1 === count( Blocklist::$added ), 'Scanner-Gruppe sperrt sofort' );
+check( 1 === count( Blocklist::$added ), 'Scanner-Gruppe sperrt Gäste sofort' );
 
 echo "Cookie ohne gültige Sitzung:\n";
 $_COOKIE['wordpress_logged_in_x'] = 'gefälscht|1|2|3';

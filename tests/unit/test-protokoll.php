@@ -2,9 +2,6 @@
 // Ergänzung 3: Protokoll – Datenschutz und Flut drosseln.
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/stubs-zaehler.php';
-$GLOBALS['__transients'] = array();
-function get_transient( $k ) { return $GLOBALS['__transients'][ $k ] ?? false; }
-function set_transient( $k, $v ) { $GLOBALS['__transients'][ $k ] = $v; return true; }
 
 use FGShield\Blocklist;
 use FGShield\Datenschutz;
