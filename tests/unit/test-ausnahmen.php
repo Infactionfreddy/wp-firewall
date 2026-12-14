@@ -28,7 +28,8 @@ echo "REGEL@param:\n";
 $c = ctx_fuer( array( 'XSS-004@content' ), '/x/' );
 check( null === $fw->evaluate( eingabe( 'body', 'body[content]', '<form></form>' ), $c ), 'Parameter content ausgenommen' );
 check( 'XSS-004' === ( $fw->evaluate( eingabe( 'body', 'body[a][content]', '<form></form>' ), $c )['id'] ?? '' ), 'verschachtelter Parameter a[content] nicht ausgenommen (nur oberste Ebene)' );
-check( 'XSS-004' === ( $fw->evaluate( eingabe( 'cookie', 'content', '<form></form>' ), $c )['id'] ?? '' ), 'Cookie nie per Parametername ausgenommen' );
+$cs = ctx_fuer( array( 'SQLI-001@content' ), '/x/' );
+check( null !== $fw->evaluate( eingabe( 'cookie', 'content', '1 UNION SELECT user_pass FROM wp_users' ), $cs ) && null === $fw->evaluate( eingabe( 'body', 'body[content]', '1 UNION SELECT user_pass FROM wp_users' ), $cs ), 'Cookie nie per Parametername ausgenommen (Body schon)' );
 check( 'XSS-004' === ( $fw->evaluate( eingabe( 'body', 'body[titel]', '<form></form>' ), $c )['id'] ?? '' ), 'anderer Parameter bleibt geprüft' );
 check( 'XSS-004' === ( $fw->evaluate( eingabe( 'query', 'query[content]', '<form></form>' ), array() )['id'] ?? '' ), 'ohne Ausnahme blockiert' );
 
