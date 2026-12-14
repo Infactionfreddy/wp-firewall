@@ -2,6 +2,16 @@
 
 Alle relevanten Änderungen an WP Firewall & Anmeldeschutz (bis 1.0.2 „FG Shield“). Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [1.5.0] – 2026-12-14
+
+### Neu
+- Reiter „Lernmodus“ (Auswertung aus dem Protokoll, nur Lesen): Anfragen, die im Schutzmodus blockiert würden, für 7 und 30 Tage; Top-Regeln, Top-Pfade (ohne Parameterwerte), Aufteilung nach Benutzerart, Zahl betroffener Konten; Leerzustand, Tabellenansicht, aria-Beschriftungen, Touch 44 px
+- „Ausnahme vorschlagen“: fertige Zeile `REGEL@/pfad/` bzw. `REGEL@feldname` zum Kopieren; „Übernehmen“ nur mit Recht `manage_options`, Nonce und Prüfung der Zeile (bekannte WAF-Regel, konkreter Pfad oder einfacher Feldname, keine pauschale Ausnahme); Benutzerart-Regeln K1/K2 haben keine Pfad-Ausnahme
+- Scharf-Check: Zeile zu Konten mit Backend-Recht (z. B. nur `edit_shop_orders`) ohne die freien Rechte der Kunden-Regeln K1/K2 (nur Zahl und Rollen, höchstens 500 Konten geprüft)
+
+### Behoben
+- Reiter „Werkzeuge“ lief bei 390 px etwa 6 px über (lange Knopftexte, Datei-Feld)
+
 ## [1.4.0] – 2026-12-14
 
 ### Neu

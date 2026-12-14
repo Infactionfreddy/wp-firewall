@@ -3,7 +3,7 @@
  * Plugin Name:       WP Firewall & Anmeldeschutz
  * Plugin URI:        https://github.com/Infactionfreddy/wp-firewall
  * Description:       Web Application Firewall, Brute-Force-Schutz, Zwei-Faktor-Anmeldung (TOTP, E-Mail-OTP, Backup-Codes), Passkeys (WebAuthn), Audit-Log und Härtung für WordPress und WooCommerce.
- * Version:           1.4.0
+ * Version:           1.5.0
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            infactionfreddy
@@ -45,7 +45,7 @@ if ( defined( 'FGS_VERSION' ) ) {
 	return;
 }
 
-define( 'FGS_VERSION', '1.4.0' );
+define( 'FGS_VERSION', '1.5.0' );
 add_action( 'admin_init', 'wp_firewall_aufraeumen' );
 define( 'FGS_DB_VERSION', '3' );
 // Beim Laden über den MU-Loader den nicht aufgelösten Pfad nutzen (korrekte Hooks/URLs auch bei Symlinks).

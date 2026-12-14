@@ -12,6 +12,7 @@ Stand: Dezember 2026. **Entwurf, kein Rechtsrat.** Vor Veröffentlichung von Dat
 | Stündliche Zähler je Ereignisart | Statistik im Admin | ohne IP, nicht personenbezogen |
 | Passkeys / Authenticator-Daten der Konten (öffentlicher Schlüssel, Gerätename) | Zwei-Faktor-Anmeldung | bis zum Entfernen durch das Konto |
 | Land zur IP (aus lokaler Datenbank, nur Ländercode) | Auswertung „Herkunft“ | wie das Protokoll |
+| Lernmodus-Treffer (Regel, Pfad ohne Parameterwerte, Benutzerart, Zahl; keine IPs oder Namen) | Auswertung „Lernmodus“ | wie das Protokoll |
 
 Die IP-Adressen werden nicht an Dritte übermittelt. Die Länder-Zuordnung geschieht mit einer lokal auf dem Server liegenden Datei (monatlich vom Anbieter geladen); dabei wird keine Besucher-IP weitergegeben.
 
