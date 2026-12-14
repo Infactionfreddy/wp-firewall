@@ -520,7 +520,7 @@ class Admin {
 				array( 'waf_admin_bypass', 'checkbox', 'Redakteure: HTML beim Bearbeiten erlauben', 'Lockert nur die XSS-Regeln beim Bearbeiten von Beiträgen. SQL-, Datei- und Code-Regeln gelten für alle.' ),
 				array( 'waf_disabled_rules', 'textarea', 'Deaktivierte Regeln', 'Regel-IDs aus dem Protokoll, eine pro Zeile (z. B. XSS-004).' ),
 				array( 'waf_allow_paths', 'textarea', 'Ausgenommene Pfade', 'Eine pro Zeile. <code>/pfad/</code> nimmt den Pfad von allen Regeln aus; besser nur eine Regel: <code>XSS-004@/pfad/</code>, <code>XSS-004@feldname</code> oder <code>XSS-003@/?wc-api=paypal</code>.' ),
-				array( 'waf_vorlagen', 'checkbox', 'Shop-Vorlagen: HTML in Store-API, wc-ajax, Zahlungs-Webhooks und eigenen REST-Routen erlauben', 'Lockert dort nur die XSS-Regeln. SQL-, Datei- und Code-Regeln gelten weiter.' ),
+				array( 'waf_vorlagen', 'checkbox', 'Shop-Vorlagen anwenden (Standard: aus)', 'Erlaubt HTML nur in Store-API, wc-ajax, PayPal-Webhook (?wc-api=WC_Gateway_Paypal) und royals/v1; nur die XSS-Regeln, SQL-, Datei- und Code-Regeln gelten weiter. Erst im Lernmodus prüfen, ob sie nötig sind.' ),
 				array( 'section', 'Automatische Sperren & Limits' ),
 				array( 'waf_autoblock', 'checkbox', 'IP nach wiederholten Firewall-Treffern sperren' ),
 				array( 'waf_autoblock_hits', 'number', 'Treffer bis zur Sperre' ),

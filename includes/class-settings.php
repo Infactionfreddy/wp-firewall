@@ -42,7 +42,7 @@ class Settings {
 			'waf_admin_bypass'         => 1,
 			'waf_disabled_rules'       => '',
 			'waf_allow_paths'          => '',
-			'waf_vorlagen'             => 1, // Shop-Vorlagen (Store-API, wc-ajax, Zahlungs-Webhooks, royals/v1): nur XSS gelockert.
+			'waf_vorlagen'             => 0, // Shop-Vorlagen (Store-API, wc-ajax, Zahlungs-Webhooks, royals/v1): nur XSS gelockert.
 			'waf_autoblock'            => 1,
 			'waf_autoblock_hits'       => 5,
 			'waf_autoblock_window'     => 600,

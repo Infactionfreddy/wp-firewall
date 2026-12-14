@@ -128,7 +128,7 @@ class Firewall {
 
 		// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
 		$skip = self::staff_skip_groups( $this->raw_request_path(), $user_id, $this->rest_route_param() ); // phpcs:ignore WordPress.Security
-		$ctx  = self::exceptions( Settings::lines( 'waf_allow_paths' ), $this->request_path(), $this->query_strings() );
+		$ctx  = self::exceptions( Settings::lines( 'waf_allow_paths' ), $this->request_path(), $this->query_strings(), $this->raw_request_path(), $this->rest_route_param() );
 		$ctx['skip_groups'] = array_values( array_unique( array_merge( $skip, $ctx['skip_groups'] ) ) );
 		$hit  = $this->evaluate( $this->collect_inputs(), $ctx );
 		if ( null === $hit ) {
@@ -170,9 +170,11 @@ class Firewall {
 	 * @param string[] $lines Zeilen.
 	 * @param string   $path  Normalisierter Pfad der Anfrage.
 	 * @param array    $query Query-Parameter der Anfrage.
+	 * @param string   $raw_path   Unveränderter Pfad der Anfrage (Standard: $path).
+	 * @param string   $rest_route Wert von rest_route aus GET/POST.
 	 * @return array skip_groups, skip_rules, skip_params.
 	 */
-	public static function exceptions( array $lines, $path, array $query = array() ) {
+	public static function exceptions( array $lines, $path, array $query = array(), $raw_path = null, $rest_route = '' ) {
 		$out  = array( 'skip_groups' => array(), 'skip_rules' => array(), 'skip_params' => array() );
 		$path = self::normalize_path( (string) $path );
 		foreach ( $lines as $line ) {
@@ -204,16 +206,38 @@ class Firewall {
 			}
 			$out['skip_rules'][ $m[1] ] = true;
 		}
-		if ( Settings::get( 'waf_vorlagen' ) ) {
-			$vorlage = '/' === $path && isset( $query['wc-api'] );
-			foreach ( array( '/wp-json/wc/store/', '/wc-ajax/', '/wp-json/royals/v1/', '/wc-api/' ) as $prefix ) {
-				$vorlage = $vorlage || self::path_prefix_match( $path, $prefix );
-			}
-			if ( $vorlage ) {
-				$out['skip_groups'][] = 'xss';
-			}
+		if ( Settings::get( 'waf_vorlagen' ) && self::vorlage_gilt( null === $raw_path ? $path : (string) $raw_path, $path, $query, (string) $rest_route ) ) {
+			$out['skip_groups'][] = 'xss';
 		}
 		return $out;
+	}
+
+	/**
+	 * Gilt eine Shop-Vorlage (nur XSS) für diese Anfrage? Roh-Pfade mit Tricks nie; mit rest_route nur, wenn die Route selbst Store-API/royals ist
+	 * (WordPress wertet rest_route vor dem Pfad aus, ein erlaubter Pfad darf eine fremde Route nicht mitbefreien).
+	 *
+	 * @param string $raw_path   Unveränderter Pfad.
+	 * @param string $path       Normalisierter Pfad.
+	 * @param array  $query      Query-Parameter.
+	 * @param string $rest_route rest_route aus GET/POST.
+	 * @return bool
+	 */
+	private static function vorlage_gilt( $raw_path, $path, array $query, $rest_route ) {
+		if ( self::raw_bad( $raw_path ) ) {
+			return false;
+		}
+		$path = self::normalize_path( $path );
+		if ( '' !== $rest_route ) {
+			$base = rtrim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
+			return ! self::raw_bad( $rest_route ) && ( $base . '/index.php' === $raw_path || $base . '/' === $raw_path || 0 === strpos( $raw_path, $base . '/wp-json/' ) )
+				&& ( 0 === strpos( $rest_route, '/wc/store/' ) || 0 === strpos( $rest_route, '/royals/v1/' ) );
+		}
+		foreach ( array( '/wp-json/wc/store/', '/wc-ajax/', '/wp-json/royals/v1/' ) as $prefix ) {
+			if ( self::path_prefix_match( $path, $prefix ) ) {
+				return true;
+			}
+		}
+		return self::is_payment_hook( $path, $query );
 	}
 
 	/**
@@ -276,6 +300,31 @@ class Firewall {
 	}
 
 	/**
+	 * Enthält ein Roh-Pfad/eine Route Tricks (%, \\, //, .., ;, Steuerzeichen)? Dann gibt es nie eine Befreiung.
+	 *
+	 * @param string $v Roher Pfad oder Route.
+	 * @return bool
+	 */
+	public static function raw_bad( $v ) {
+		return (bool) preg_match( '/%|\\\\|\/\/|\.\.|;|[\x00-\x20]/', (string) $v );
+	}
+
+	/**
+	 * Zahlungs-Webhook-Adresse (/wc-api/… oder / mit ?wc-api=<bekanntes Gateway>)? Gateways: Filter fgs_wc_api_gateways.
+	 *
+	 * @param string $path  Normalisierter Pfad.
+	 * @param array  $query Query-Parameter.
+	 * @return bool
+	 */
+	public static function is_payment_hook( $path, array $query ) {
+		if ( self::path_prefix_match( $path, '/wc-api/' ) ) {
+			return true;
+		}
+		$gateways = array_map( 'strtolower', (array) apply_filters( 'fgs_wc_api_gateways', array( 'wc_gateway_paypal' ) ) );
+		return '/' === $path && isset( $query['wc-api'] ) && is_string( $query['wc-api'] ) && in_array( strtolower( $query['wc-api'] ), $gateways, true );
+	}
+
+	/**
 	 * Gruppen, die für das angemeldete Konto auf diesem Pfad nicht geprüft werden.
 	 *
 	 * Nur für eine geprüfte Sitzung (cookie_user_id) eines Mitarbeiters, nur XSS, nur Redaktionspfade. Der Pfad muss
@@ -291,10 +340,7 @@ class Firewall {
 			return array();
 		}
 		$raw_path = (string) $raw_path;
-		$bad      = static function ( $v ) {
-			return (bool) preg_match( '/%|\\\\|\/\/|\.\.|;|[\x00-\x20]/', $v );
-		};
-		if ( $bad( $raw_path ) ) {
+		if ( self::raw_bad( $raw_path ) ) {
 			return array();
 		}
 		$base   = rtrim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
@@ -304,7 +350,7 @@ class Firewall {
 		if ( '' !== $route ) {
 			// Wie WordPress: rest_route gewinnt vor dem Pfad. Befreit wird nur, wenn die Route selbst /wp/v2/ ist und der Pfad ein REST-Einstieg ist.
 			$entry = $base . '/index.php' === $raw_path || $base . '/' === $raw_path || $raw_path === $rest || 0 === strpos( $raw_path, $rest . '/' );
-			return ( $entry && ! $bad( $route ) && 0 === strpos( $route, '/wp/v2/' ) ) ? array( 'xss' ) : array();
+			return ( $entry && ! self::raw_bad( $route ) && 0 === strpos( $route, '/wp/v2/' ) ) ? array( 'xss' ) : array();
 		}
 		if ( $raw_path === $rest || 0 === strpos( $raw_path, $rest . '/' ) ) {
 			return array( 'xss' );

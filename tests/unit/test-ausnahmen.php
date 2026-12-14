@@ -41,17 +41,30 @@ check( empty( ctx_fuer( array( '/?wc-api=paypal' ), '/', array( 'wc-api' => 'pay
 echo "Ungültige Zeilen:\n";
 check( empty( ctx_fuer( array( 'quatsch@/x/', 'XSS-004@', '@/x/', 'xss004@/x/' ), '/x/' )['skip_rules'] ), 'ungültige Regel-IDs ignoriert' );
 
-echo "Vorlagen für den Shop (abschaltbar):\n";
+echo "Vorlagen für den Shop (Standard aus, abschaltbar):\n";
 set_opt( array() );
+check( array() === Firewall::exceptions( array(), '/wp-json/wc/store/v1/checkout', array() )['skip_groups'], 'Standard: Vorlagen aus' );
+set_opt( array( 'waf_vorlagen' => 1 ) );
 $c = Firewall::exceptions( array(), '/wp-json/wc/store/v1/checkout', array() );
 check( in_array( 'xss', $c['skip_groups'], true ), 'Store-API: XSS-Vorlage aktiv' );
 check( in_array( 'xss', Firewall::exceptions( array(), '/wc-ajax/checkout', array() )['skip_groups'], true ), 'wc-ajax: Vorlage' );
 check( in_array( 'xss', Firewall::exceptions( array(), '/wp-json/royals/v1/widerruf', array() )['skip_groups'], true ), 'royals/v1: Vorlage' );
-check( in_array( 'xss', Firewall::exceptions( array(), '/', array( 'wc-api' => 'WC_Gateway_Paypal' ) )['skip_groups'], true ), 'Zahlungs-Webhook ?wc-api=: Vorlage' );
+check( in_array( 'xss', Firewall::exceptions( array(), '/', array( 'wc-api' => 'WC_Gateway_Paypal' ) )['skip_groups'], true ), 'Zahlungs-Webhook ?wc-api=WC_Gateway_Paypal: Vorlage' );
+check( array() === Firewall::exceptions( array(), '/', array( 'wc-api' => 'irgendwas' ) )['skip_groups'], '/?wc-api= mit unbekanntem Wert: keine Vorlage' );
+add_filter( 'fgs_wc_api_gateways', function ( $g ) { $g[] = 'ppcp-return'; return $g; } );
+check( in_array( 'xss', Firewall::exceptions( array(), '/', array( 'wc-api' => 'PPCP-Return' ) )['skip_groups'], true ), 'Filter fgs_wc_api_gateways erweitert die Liste' );
+$GLOBALS['__filters'] = array();
 check( array() === Firewall::exceptions( array(), '/kasse/', array() )['skip_groups'], 'Kasse-Seite: keine Vorlage' );
-check( ! in_array( 'sqli', $c['skip_groups'], true ) && ! in_array( 'rce', $c['skip_groups'], true ), 'Vorlagen lockern nur XSS' );
-set_opt( array( 'waf_vorlagen' => 0 ) );
-check( array() === Firewall::exceptions( array(), '/wp-json/wc/store/v1/checkout', array() )['skip_groups'], 'Vorlagen abgeschaltet: keine Lockerung' );
+check( array( 'xss' ) === $c['skip_groups'], 'Vorlagen lockern nur XSS' );
+echo "Umgehungen der Vorlagen:\n";
+foreach ( array( '/wp-json/wc/store/../../wp/v2/x', '/wc-ajax//x', '/wc-ajax/%2e%2e/x', '/wc-ajax/x;y', '/wc-ajax\\x', '/x/wc-ajax/y' ) as $raw ) {
+	check( array() === Firewall::exceptions( array(), Firewall::normalize_path( $raw ), array(), $raw )['skip_groups'], 'Roh-Pfad ohne Befreiung: ' . $raw );
+}
+check( array() === Firewall::exceptions( array(), '/wp-json/wc/store/v1/cart', array(), '/wp-json/wc/store/v1/cart', '/wp/v2/posts' )['skip_groups'], 'Pfad Store-API, rest_route=/wp/v2/posts: keine Befreiung' );
+check( array() === Firewall::exceptions( array(), '/wc-ajax/x', array(), '/wc-ajax/x', '/wc/v3/orders' )['skip_groups'], 'wc-ajax mit rest_route fremd: keine Befreiung' );
+check( array( 'xss' ) === Firewall::exceptions( array(), '/index.php', array(), '/index.php', '/wc/store/v1/cart' )['skip_groups'], 'rest_route=/wc/store/...: Befreiung' );
+check( array( 'xss' ) === Firewall::exceptions( array(), '/index.php', array(), '/index.php', '/royals/v1/x' )['skip_groups'], 'rest_route=/royals/v1/...: Befreiung' );
+check( array() === Firewall::exceptions( array(), '/index.php', array(), '/index.php', '/wc/store/../../wp/v2/x' )['skip_groups'], 'rest_route mit ..: keine Befreiung' );
 set_opt( array() );
 
 echo "Alte Pfad-Ausnahmen bleiben, Regel-Zeilen zählen nicht als Pfad:\n";
