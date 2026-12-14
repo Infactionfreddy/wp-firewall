@@ -108,22 +108,16 @@ class Firewall {
 
 		$user_id = $this->cookie_user_id();
 
-		// Rate-Limit für anonyme Besucher.
-		if ( ! $user_id && Settings::get( 'rate_limit_enabled' ) ) { // zählt auch fremd ausgelöste Anfragen: das Limit sperrt keine IP (nur 429 für 60 s), eine Ausnahme ließe sich per Kopfzeile umgehen
-			$limit = (int) Settings::get( 'rate_limit_rpm' );
-			$count = Blocklist::increment( 'rl:' . $ip, 60 );
-			if ( $count > $limit ) {
-				if ( $count === $limit + 1 ) {
-					Log::add( 'rate_limit', sprintf( '%d Anfragen/Minute überschritten', $limit ), array( 'severity' => Log::WARNING, 'user_id' => 0 ) );
-				}
-				if ( 'protect' === Settings::get( 'waf_mode' ) ) {
-					$this->deny( 429, 'Zu viele Anfragen. Bitte warten Sie einen Moment.', 60, 'rate_limit' );
-				}
-			}
+		if ( $this->path_allowed() ) {
+			return; // Pfad-Ausnahmen zählen auch nicht gegen das Rate-Limit (Zahlungs-Webhooks).
 		}
 
-		if ( $this->path_allowed() ) {
-			return;
+		// Rate-Limit für anonyme Besucher (nach der Pfad-Ausnahme).
+		if ( ! $user_id ) {
+			$decision = $this->rate_decision( $ip, $this->request_path(), $this->query_strings(), isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) $_SERVER['HTTP_USER_AGENT'] : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			if ( null !== $decision ) {
+				$this->deny( 429, 'Zu viele Anfragen. Bitte warten Sie einen Moment.', 60, 'rate_limit' );
+			}
 		}
 
 		// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
@@ -278,6 +272,102 @@ class Firewall {
 	 */
 	private function query_strings() {
 		return array_filter( (array) $_GET, 'is_string' ); // phpcs:ignore WordPress.Security.NonceVerification
+	}
+
+	/**
+	 * Gruppe der Anfrage für das Rate-Limit: login, ajax, rest oder general.
+	 *
+	 * @param string $path  Pfad.
+	 * @param array  $query Query-Parameter.
+	 * @return string
+	 */
+	public static function rate_class( $path, array $query = array() ) {
+		$path = self::normalize_path( (string) $path );
+		if ( preg_match( '#/wp-login\.php$#', $path ) ) {
+			return 'login';
+		}
+		if ( preg_match( '#(?:^|/)wc-ajax(?:/|$)|/admin-ajax\.php$#', $path ) ) {
+			return 'ajax';
+		}
+		if ( false !== strpos( $path . '/', '/wp-json/' ) || isset( $query['rest_route'] ) ) {
+			return 'rest';
+		}
+		return 'general';
+	}
+
+	/**
+	 * Rate-Limit je Gruppe zählen und entscheiden.
+	 *
+	 * Zahlungs-Webhooks und echte Suchmaschinen werden nie begrenzt. Nur im Schutzmodus wirkt es: 'throttle' (429) oder 'block' (IP sperren).
+	 *
+	 * @param string $ip    IP.
+	 * @param string $path  Pfad.
+	 * @param array  $query Query-Parameter.
+	 * @param string $ua    User-Agent.
+	 * @return string|null null, 'throttle' oder 'block'.
+	 */
+	public function rate_decision( $ip, $path, array $query, $ua ) {
+		if ( ! Settings::get( 'rate_limit_enabled' ) ) {
+			return null;
+		}
+		$path = self::normalize_path( (string) $path );
+		if ( self::is_payment_hook( $path, $query ) ) {
+			return null;
+		}
+		$class  = self::rate_class( $path, $query );
+		$option = array( 'general' => 'rate_limit_rpm', 'login' => 'rate_limit_login_rpm', 'ajax' => 'rate_limit_ajax_rpm', 'rest' => 'rate_limit_rest_rpm' );
+		$limit  = (int) Settings::get( $option[ $class ] );
+		$count  = Blocklist::increment( 'general' === $class ? 'rl:' . $ip : 'rl:' . $class . ':' . $ip, 60 ); // zählt auch fremd ausgelöste Anfragen: die Drossel sperrt ohne Aktion "sperren" keine IP.
+		if ( $count <= $limit || self::is_search_engine( $ip, (string) $ua ) ) {
+			return null;
+		}
+		if ( $count === $limit + 1 ) {
+			Log::add( 'rate_limit', sprintf( '%d Anfragen/Minute überschritten (%s)', $limit, $class ), array( 'severity' => Log::WARNING, 'user_id' => 0 ) );
+		}
+		if ( 'protect' !== Settings::get( 'waf_mode' ) ) {
+			return null;
+		}
+		if ( 'block' === Settings::get( 'rate_limit_action' ) ) {
+			if ( $count === $limit + 1 ) {
+				Blocklist::add( $ip, 'ratelimit', (int) Settings::get( 'block_duration' ), 'Rate-Limit (' . $class . ')' );
+			}
+			return 'block';
+		}
+		return 'throttle';
+	}
+
+	/**
+	 * Echte Suchmaschine? User-Agent muss passen UND Rückwärts- plus Vorwärtsauflösung (Domain des Betreibers). Ergebnis 24 h gespeichert.
+	 * Wird nur nach Überschreiten des Limits gefragt. Hinweis: gethostbyaddr hat kein eigenes Zeitlimit (Resolver des Servers); Fehler = keine Suchmaschine.
+	 *
+	 * @param string $ip IP.
+	 * @param string $ua User-Agent.
+	 * @return bool
+	 */
+	public static function is_search_engine( $ip, $ua ) {
+		if ( ! preg_match( '/googlebot|bingbot|duckduckbot|applebot|yandexbot|baiduspider|slurp/i', $ua ) ) {
+			return false;
+		}
+		$tkey   = 'fgs_se_' . substr( hash( 'sha256', $ip ), 0, 16 );
+		$cached = get_transient( $tkey );
+		if ( false !== $cached ) {
+			return 'ja' === $cached;
+		}
+		$host = apply_filters( 'fgs_rdns_lookup', null, $ip );
+		if ( null === $host ) {
+			$host = function_exists( 'gethostbyaddr' ) ? (string) @gethostbyaddr( $ip ) : ''; // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		}
+		$host = strtolower( (string) $host );
+		$ok   = false;
+		if ( '' !== $host && $host !== $ip && preg_match( '/\.(?:googlebot\.com|google\.com|search\.msn\.com|duckduckgo\.com|applebot\.apple\.com|yandex\.(?:ru|net|com)|crawl\.baidu\.(?:com|jp)|crawl\.yahoo\.net)$/', $host ) ) {
+			$ips = apply_filters( 'fgs_dns_forward', null, $host );
+			if ( null === $ips ) {
+				$ips = function_exists( 'gethostbynamel' ) ? (array) @gethostbynamel( $host ) : array(); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+			}
+			$ok = in_array( $ip, (array) $ips, true );
+		}
+		set_transient( $tkey, $ok ? 'ja' : 'nein', DAY_IN_SECONDS );
+		return $ok;
 	}
 
 	/**

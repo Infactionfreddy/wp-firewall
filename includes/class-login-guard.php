@@ -40,6 +40,7 @@ class Login_Guard {
 		add_filter( 'authenticate', array( $this, 'authenticate' ), 100, 3 );
 		add_action( 'wp_login_failed', array( $this, 'login_failed' ), 10, 2 );
 		add_action( 'wp_login', array( $this, 'login_success' ), 99, 2 );
+		add_filter( 'send_retrieve_password_email', array( $this, 'pw_filter' ), 10, 2 );
 
 		if ( Settings::get( 'login_generic_errors' ) ) {
 			add_filter( 'login_errors', array( $this, 'generic_login_errors' ) );
@@ -122,6 +123,96 @@ class Login_Guard {
 		if ( $fails >= (int) Settings::get( 'login_max_failures' ) && ! $this->is_locked() ) {
 			$this->lock( $username, sprintf( '%d Fehlversuche (%s)', $fails, $reason ) );
 		}
+		$this->konto_failure( $username );
+	}
+
+	/**
+	 * Schlüssel des Kontos (nach Benutzer-ID, sonst nach getipptem Namen), damit Benutzername und E-Mail dasselbe Konto zählen.
+	 *
+	 * @param string $username Benutzername oder E-Mail.
+	 * @return string
+	 */
+	private static function konto_key( $username ) {
+		$username = strtolower( trim( (string) $username ) );
+		$user     = function_exists( 'get_user_by' ) ? get_user_by( function_exists( 'is_email' ) && is_email( $username ) ? 'email' : 'login', $username ) : false;
+		return $user ? 'u' . (int) $user->ID : 'n' . $username;
+	}
+
+	/**
+	 * Wartezeit in Sekunden nach der n-ten Fehlanmeldung auf ein Konto: ab 5 Versuchen 30 s, dann verdoppelt, höchstens 15 Minuten. Das Konto wird nie gesperrt.
+	 *
+	 * @param int $fails Fehlversuche im Zeitfenster.
+	 * @return int
+	 */
+	public static function wait_seconds( $fails ) {
+		$fails = (int) $fails;
+		return $fails < 5 ? 0 : (int) min( 900, 30 * pow( 2, min( 10, $fails - 5 ) ) );
+	}
+
+	/**
+	 * Wartet das Konto gerade (Bremse aktiv)?
+	 *
+	 * @param string $username Benutzername oder E-Mail.
+	 * @return bool
+	 */
+	public function konto_wartet( $username ) {
+		return '' !== trim( (string) $username ) && Blocklist::count( 'lfwait:' . self::konto_key( $username ) ) > 0;
+	}
+
+	/**
+	 * Fehlversuch je Konto zählen (über alle IPs); im Schutzmodus mit steigender Wartezeit bremsen, im Lernmodus nur protokollieren.
+	 *
+	 * @param string $username Benutzername oder E-Mail.
+	 */
+	private function konto_failure( $username ) {
+		if ( '' === trim( (string) $username ) ) {
+			return;
+		}
+		$key  = self::konto_key( $username );
+		$n    = Blocklist::increment( 'lfu:' . $key, (int) Settings::get( 'login_window' ) );
+		$wait = self::wait_seconds( $n );
+		if ( $wait < 1 || $this->konto_wartet( $username ) ) {
+			return;
+		}
+		if ( 'protect' === Settings::get( 'waf_mode' ) ) {
+			Blocklist::increment( 'lfwait:' . $key, $wait );
+			Log::add( 'login_konto_bremse', sprintf( '%d Fehlversuche auf ein Konto: Wartezeit %d s', $n, $wait ), array( 'severity' => Log::WARNING, 'user_id' => 0, 'username' => $username ) );
+		} elseif ( 5 === $n ) {
+			Log::add( 'login_konto_bremse', sprintf( '%d Fehlversuche auf ein Konto: würde bremsen (Lernmodus)', $n ), array( 'severity' => Log::INFO, 'user_id' => 0, 'username' => $username ) );
+		}
+	}
+
+	/**
+	 * Passwort-vergessen-Grenze je IP (5/Stunde) und je Konto (3/Stunde). Im Lernmodus nur protokollieren.
+	 *
+	 * @param string $user_login Benutzername oder E-Mail.
+	 * @return bool Darf die Mail gesendet werden?
+	 */
+	public function pw_reset_allowed( $user_login ) {
+		$ip = IP::get();
+		if ( IP::is_allowlisted( $ip ) ) {
+			return true;
+		}
+		$a = Blocklist::increment( 'pw:ip:' . $ip, HOUR_IN_SECONDS );
+		$b = Blocklist::increment( 'pw:konto:' . self::konto_key( $user_login ), HOUR_IN_SECONDS );
+		if ( $a <= 5 && $b <= 3 ) {
+			return true;
+		}
+		if ( 6 === $a || 4 === $b ) {
+			Log::add( 'pw_limit', 6 === $a ? 'Passwort vergessen: Grenze je IP erreicht' : 'Passwort vergessen: Grenze je Konto erreicht', array( 'severity' => Log::WARNING, 'user_id' => 0 ) );
+		}
+		return 'protect' !== Settings::get( 'waf_mode' );
+	}
+
+	/**
+	 * Filter send_retrieve_password_email: bei Überschreitung wird die Mail stillschweigend nicht gesendet; WordPress antwortet gleich wie immer.
+	 *
+	 * @param bool   $send       Senden?
+	 * @param string $user_login Benutzername.
+	 * @return bool
+	 */
+	public function pw_filter( $send, $user_login = '' ) {
+		return $send && $this->pw_reset_allowed( (string) $user_login );
 	}
 
 	/**
@@ -163,6 +254,11 @@ class Login_Guard {
 		if ( IP::fremd_ausgeloest() ) {
 			Log::add( 'login_blocked_user', 'Anmeldeversuch von fremder Seite abgewiesen (fremd ausgelöst, nicht gezählt)', array( 'severity' => Log::WARNING, 'user_id' => 0, 'username' => $username ) );
 			return new \WP_Error( 'fgs_fremd', $this->generic_message() );
+		}
+
+		// Konto bremst (viele Fehlversuche über alle IPs): Anmeldung auch mit richtigem Passwort abweisen, gleiche Meldung wie bei falschem Passwort.
+		if ( '' !== (string) $username && 'protect' === Settings::get( 'waf_mode' ) && ! IP::is_allowlisted() && $this->konto_wartet( $username ) ) {
+			return new \WP_Error( 'fgs_wait', $this->generic_message() );
 		}
 
 		if ( $this->is_locked() ) {
@@ -207,7 +303,7 @@ class Login_Guard {
 	 * @param \WP_Error|null $error    Fehler.
 	 */
 	public function login_failed( $username, $error = null ) {
-		if ( $error instanceof \WP_Error && in_array( $error->get_error_code(), array( 'fgs_locked', 'fgs_fremd' ), true ) ) {
+		if ( $error instanceof \WP_Error && in_array( $error->get_error_code(), array( 'fgs_locked', 'fgs_fremd', 'fgs_wait' ), true ) ) {
 			return;
 		}
 		// Passkey-Konto mit richtigem Passwort: eigenes Ereignis (steht schon im Protokoll), zählt aber weiter für die IP-Sperre.
@@ -230,6 +326,7 @@ class Login_Guard {
 			return; // Wird nach 2FA protokolliert.
 		}
 		Blocklist::reset( 'lf:' . IP::get() );
+		Blocklist::reset( 'lfu:' . self::konto_key( $login ) );
 		Log::add( 'login_success', 'Angemeldet', array( 'user_id' => $user->ID, 'username' => $login ) );
 	}
 

@@ -49,6 +49,10 @@ class Settings {
 			'block_duration'           => 3600,
 			'rate_limit_enabled'       => 0,
 			'rate_limit_rpm'           => 240,
+			'rate_limit_login_rpm'     => 20,
+			'rate_limit_ajax_rpm'      => 120,
+			'rate_limit_rest_rpm'      => 120,
+			'rate_limit_action'        => 'throttle', // throttle (429 mit Retry-After) | block (IP sperren).
 			'notfound_limit_enabled'   => 1,
 			'notfound_limit'           => 40,
 			'ip_allowlist'             => '',
@@ -176,6 +180,7 @@ class Settings {
 		$enums = array(
 			'waf_mode'                  => array( 'off', 'learning', 'protect' ),
 			'klassen_mode'              => array( 'off', 'learning', 'protect' ),
+			'rate_limit_action'         => array( 'throttle', 'block' ),
 			'ip_source'                 => array( 'remote_addr', 'x_forwarded_for', 'cf_connecting_ip', 'x_real_ip' ),
 			'xmlrpc_mode'               => array( 'allow', 'no_multicall', 'disable' ),
 			'passkey_user_verification' => array( 'required', 'preferred' ),
@@ -185,6 +190,9 @@ class Settings {
 			'waf_autoblock_window' => array( 60, 86400 ),
 			'block_duration'       => array( 60, 30 * DAY_IN_SECONDS ),
 			'rate_limit_rpm'       => array( 30, 10000 ),
+			'rate_limit_login_rpm' => array( 5, 1000 ),
+			'rate_limit_ajax_rpm'  => array( 30, 10000 ),
+			'rate_limit_rest_rpm'  => array( 30, 10000 ),
 			'notfound_limit'       => array( 5, 1000 ),
 			'login_max_failures'   => array( 2, 100 ),
 			'login_window'         => array( 60, DAY_IN_SECONDS ),
