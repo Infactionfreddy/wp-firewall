@@ -165,7 +165,9 @@ class Lernauswertung {
 		}
 		// Ein Pfad gilt als Präfix für alles darunter: Sammelpfade und einzelne Ordner nie ausnehmen.
 		$seg = array_values( array_filter( explode( '/', $spec ), 'strlen' ) );
-		if ( 'index.php' === $seg[0] || in_array( $seg[0], array( 'wp-admin', 'wp-json', 'wp-content', 'wp-includes' ), true ) && count( $seg ) < 3 ) {
+		$seg = array_map( 'strtolower', $seg );
+		$ber = array_keys( array_intersect( $seg, array( 'wp-admin', 'wp-json', 'wp-content', 'wp-includes' ) ) );
+		if ( 'index.php' === $seg[0] || ( $ber && count( $seg ) - $ber[0] < 3 ) ) {
 			return 'Pfad zu allgemein (ganzer Bereich).';
 		}
 		return '';
