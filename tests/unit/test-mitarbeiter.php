@@ -15,6 +15,12 @@ $GLOBALS['__caps'] = array(
 	8 => array( 'manage_woocommerce' => true ), // Shop-Manager
 	9 => array( 'unfiltered_html' => true ), // Redakteur
 );
+class WP_Session_Tokens {
+	public static $destroyed = array();
+	private $id;
+	public static function get_instance( $id ) { $o = new self(); $o->id = $id; return $o; }
+	public function destroy_all() { self::$destroyed[] = $this->id; }
+}
 function user_can( $id, $cap ) { return ! empty( $GLOBALS['__caps'][ $id ][ $cap ] ); }
 
 $fw = Firewall::instance();
@@ -95,13 +101,19 @@ foreach ( array( null, 'same-origin', 'none' ) as $site ) {
 	check( in_array( 'konto_auffaellig', Log::events(), true ) && ! empty( $GLOBALS['__transients']['fgs_konto_auffaellig'] ), ( $site ?: 'ohne Header' ) . ': Schwelle 5: Ereignis + Admin-Hinweis' );
 }
 foreach ( array( 'cross-site', 'same-site' ) as $site ) {
-	Blocklist::clear(); Log::$rows = array(); $GLOBALS['__transients'] = array();
+	Blocklist::clear(); Log::$rows = array(); $GLOBALS['__transients'] = array(); WP_Session_Tokens::$destroyed = array();
 	$_SERVER['HTTP_SEC_FETCH_SITE'] = $site;
-	for ( $i = 0; $i < 24; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
-	check( 24 === Blocklist::count( 'wafx:user:5' ) && 0 === Blocklist::count( 'waf:user:5' ) && ! in_array( 'konto_auffaellig', Log::events(), true ), $site . ': getrennter Zähler wafx:user:5, unter 5-facher Schwelle nichts' );
-	$fw->hit_outcome( $hit, '203.0.113.9', 5 );
-	check( in_array( 'konto_auffaellig', Log::events(), true ), $site . ': bei 25 (5-fach) Ereignis' );
+	for ( $i = 0; $i < 4; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
+	check( 4 === Blocklist::count( 'wafx:user:5' ) && 0 === Blocklist::count( 'waf:user:5' ) && ! in_array( 'konto_auffaellig', Log::events(), true ), $site . ': getrennter Zähler wafx:user:5, unter der Schwelle nichts' );
+	for ( $i = 0; $i < 30; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
+	check( 1 === count( array_keys( Log::events(), 'konto_auffaellig', true ) ), $site . ': Meldung genau einmal je Fenster' );
+	check( array() === WP_Session_Tokens::$destroyed, $site . ': fremd + Konto: Sitzung bleibt' );
+	check( array() === Blocklist::$added && ! empty( $GLOBALS['__transients']['fgs_konto_auffaellig'] ), $site . ': keine IP-Sperre, Admin-Hinweis' );
 }
+Blocklist::clear(); Log::$rows = array(); WP_Session_Tokens::$destroyed = array(); unset( $_SERVER['HTTP_SEC_FETCH_SITE'] );
+for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
+check( array( 5 ) === WP_Session_Tokens::$destroyed, 'nicht fremd: bei der Schwelle werden die Sitzungen des Kontos beendet' );
+check( array() === Blocklist::$added, 'nicht fremd: trotzdem keine IP-Sperre' );
 echo "Gedrosseltes Protokoll je Konto:\n";
 Blocklist::clear(); Log::$rows = array();
 unset( $_SERVER['HTTP_SEC_FETCH_SITE'] );
@@ -109,7 +121,7 @@ for ( $i = 0; $i < 100; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 8 ); }
 check( 1 === count( Log::$rows ) && 100 === Blocklist::count( 'wb:user:8:XSS-004' ), '100 Treffer eines Kontos: eine Zeile, Zähler wb:user:8:XSS-004' );
 Blocklist::clear(); Log::$rows = array();
 $fw->hit_outcome( $scan, '203.0.113.9', 5 );
-check( 1 === count( Blocklist::$added ), 'Scanner-Treffer eines Nicht-Mitarbeiters sperrt die IP sofort' );
+check( array() === Blocklist::$added, 'Scanner-Treffer eines angemeldeten Kontos: nie IP-Sperre' );
 Blocklist::clear();
 $fw->hit_outcome( $scan, '203.0.113.9', 8 );
 check( array() === Blocklist::$added, 'Scanner-Treffer eines Mitarbeiters: keine IP-Sperre' );

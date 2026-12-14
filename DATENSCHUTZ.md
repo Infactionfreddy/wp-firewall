@@ -42,3 +42,8 @@ Kurz zu dokumentieren: Zweck (Schutz vor Angriffen, Schutz von Kundendaten und B
 ## Einstellungen im Plugin
 
 *Sicherheit → Firewall → Einstellungen → Protokoll & Deinstallation:* „Protokoll aufbewahren (Tage)“ und „IPs im Protokoll nach … Tagen kürzen“.
+
+
+## Hinweis zur Sperr-Logik (technisch)
+
+Anfragen, die ein Browser laut Kopfzeile `Sec-Fetch-Site` von einer anderen Seite auslöst (cross-site/same-site), werden zwar abgewiesen und protokolliert, führen aber nie zu einer IP-Sperre oder einem Sitzungsende. Bekanntes Restrisiko: Browser ohne diese Kopfzeile (z. B. Safari vor 16.4) gelten als nicht fremd; eine Fremdseite könnte dort Besucher per Bild-Tag auslösen. Dem steht die geringe Schwelle der Sperrdauer (Standard 1 Stunde) gegenüber.

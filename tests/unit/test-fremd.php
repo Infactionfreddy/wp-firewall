@@ -47,22 +47,26 @@ foreach ( array( 'cross-site', 'Cross-Site' ) as $h ) {
 	check( false !== strpos( implode( '|', $GLOBALS['__log'] ), 'fremd ausgelöst' ), "$h: Log vermerkt fremd ausgelöst" );
 }
 neu( 'cross-site' ); waf( $fw, $scan );
-check( gesperrt(), 'cross-site: Scanner-Treffer sperrt sofort (Header-Fälschung hilft nicht)' );
+check( ! gesperrt(), 'cross-site: Scanner-Treffer (auch UA) sperrt nie' );
 foreach ( array( 'cross-site', 'same-site' ) as $h ) {
+	foreach ( array( 'query', 'path', 'body', 'cookie', 'ua' ) as $ziel ) {
+		neu( $h );
+		$t = array_merge( $hit, array( 'target' => $ziel ) );
+		for ( $i = 0; $i < 60; $i++ ) { $st = waf( $fw, $t ); }
+		check( 403 === $st && ! gesperrt(), "$h + Ziel $ziel: 60 Treffer, immer 403, nie eine Sperre" );
+	}
 	neu( $h );
-	for ( $i = 0; $i < 24; $i++ ) { waf( $fw, $hit ); }
-	check( ! gesperrt() && 24 === ( $GLOBALS['__bl']['count']['wafx:203.0.113.7'] ?? 0 ), "$h: 24 Treffer in Adresse: getrennter Zähler, noch keine Sperre" );
-	waf( $fw, $hit );
-	check( gesperrt(), "$h: 25 Treffer (5-fache Schwelle): Sperre, Header ist kein Freibrief" );
+	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $hit ); }
+	check( 5 === ( $GLOBALS['__bl']['count']['wafx:203.0.113.7'] ?? 0 ) && ! isset( $GLOBALS['__bl']['count']['waf:203.0.113.7'] ), "$h: Zähler wafx:" );
+	check( 1 === count( array_filter( $GLOBALS['__log'], function ( $l ) { return 0 === strpos( $l, 'konto_auffaellig' ); } ) ), "$h: Schwelle: genau eine Meldung" );
 	neu( $h );
-	$body = array_merge( $hit, array( 'target' => 'body' ) );
-	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $body ); }
-	check( gesperrt(), "$h: Nutzlast im Body zählt normal (5 Treffer sperren)" );
-	neu( $h );
-	$ua = array_merge( $hit, array( 'target' => 'ua' ) );
-	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $ua ); }
-	check( gesperrt(), "$h: Nutzlast im Header zählt normal" );
+	waf( $fw, array_merge( $scan, array( 'target' => 'path' ) ) );
+	waf( $fw, $scan );
+	check( ! gesperrt(), "$h + Scanner (Pfad und User-Agent): keine Sperre" );
 }
+neu( null );
+waf( $fw, array_merge( $scan, array( 'target' => 'path' ) ) );
+check( ! gesperrt(), 'nicht fremd: Scanner-Treffer auf dem Pfad zählt normal (keine Sofortsperre)' );
 foreach ( array( null, 'same-origin', 'none' ) as $h ) {
 	neu( $h );
 	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $hit ); }

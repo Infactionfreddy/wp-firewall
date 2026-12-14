@@ -55,3 +55,7 @@ composer run phpstan
 ## Lizenz
 
 GPL-2.0-or-later · © infactionfreddy
+
+## Hinweis: Sperren und Sec-Fetch-Site
+
+Treffer von fremden Seiten (Sec-Fetch-Site cross-site/same-site) sperren nie eine IP und beenden nie Sitzungen; sie werden nur gezählt (`wafx:`) und gemeldet. Bekanntes Restrisiko: Browser ohne diese Kopfzeile (Safari vor 16.4) gelten als nicht fremd.
