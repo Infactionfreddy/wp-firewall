@@ -137,6 +137,29 @@ class Firewall {
 	}
 
 	/**
+	 * Blockierte Anfrage protokollieren: je IP und Regel einzeln höchstens einmal je Minute, weitere Treffer zählen im Eintrag mit.
+	 *
+	 * @param array  $hit   Treffer.
+	 * @param string $ip    IP.
+	 * @param array  $data  Protokolldaten.
+	 * @param bool   $fremd Von fremder Seite ausgelöst.
+	 */
+	private function log_block( array $hit, $ip, array $data, $fremd ) {
+		$text = sprintf( 'Regel %s: %s', $hit['id'], $hit['desc'] ) . ( $fremd ? ' (von fremder Seite ausgelöst)' : '' );
+		$n    = Blocklist::increment( 'wb:' . $ip . ':' . $hit['id'], 60 );
+		$tkey = 'fgs_wb_' . substr( hash( 'sha256', $ip . '|' . $hit['id'] ), 0, 16 );
+		if ( 1 === $n ) {
+			$id = Log::add( 'waf_block', $text, array( 'severity' => Log::WARNING, 'user_id' => 0, 'data' => $data ) );
+			set_transient( $tkey, (int) $id, 120 );
+		} elseif ( in_array( $n, array( 10, 100, 1000, 10000 ), true ) ) {
+			$id = (int) get_transient( $tkey );
+			if ( $id > 0 ) {
+				Log::bump( $id, $text . sprintf( ' (%d-mal in einer Minute)', $n ) );
+			}
+		}
+	}
+
+	/**
 	 * Mitarbeiter-Konto (Befreiung und Zählung)? unfiltered_html, manage_options oder manage_woocommerce (Filter fgs_waf_bypass_capability).
 	 * Bewusst ohne edit_posts: Autoren und Mitarbeiter ohne diese Rechte bleiben unter voller Prüfung.
 	 *
@@ -224,8 +247,8 @@ class Firewall {
 		$data    = array(
 			'rule'   => $hit['id'],
 			'target' => $hit['target'],
-			'param'  => mb_substr( $hit['param'], 0, 100 ),
-			'match'  => mb_substr( $hit['match'], 0, 200 ),
+			'param'  => Datenschutz::safe_text( $hit['param'], 60 ),
+			'match'  => Datenschutz::safe_text( $hit['match'], 60 ),
 			'method' => isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_key( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '',
 			'ua'     => isset( $_SERVER['HTTP_USER_AGENT'] ) ? mb_substr( sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ), 0, 200 ) : '',
 		);
@@ -244,14 +267,15 @@ class Firewall {
 		}
 
 		$fremd = IP::fremd_ausgeloest();
-		Log::add( 'waf_block', sprintf( 'Regel %s: %s', $hit['id'], $hit['desc'] ) . ( $fremd ? ' (fremd ausgelöst, nicht gezählt)' : '' ), array( 'severity' => Log::WARNING, 'user_id' => 0, 'data' => $data ) );
+		$this->log_block( $hit, $ip, $data, $fremd );
 
-		// Von fremden Seiten ausgelöste Anfragen blockieren, aber nie zählen/sperren (Review #222).
-		if ( Settings::get( 'waf_autoblock' ) && ! $fremd ) {
-			$hits = Blocklist::increment( 'waf:' . $ip, (int) Settings::get( 'waf_autoblock_window' ) );
+		// Browser-Anfragen von fremden Seiten (Sec-Fetch-Site: cross-site) zählen in einen eigenen Zähler mit höherer Schwelle
+		// (Review #222: eine fremde Seite soll Besucher nicht per Bild-Tag aussperren; das Merkmal selbst kann aber jeder Nicht-Browser senden).
+		if ( Settings::get( 'waf_autoblock' ) ) {
+			$hits = Blocklist::increment( ( $fremd ? 'wafx:' : 'waf:' ) . $ip, (int) Settings::get( 'waf_autoblock_window' ) );
 			// Scanner-Signaturen und sensible Pfade zählen stärker.
-			$threshold = (int) Settings::get( 'waf_autoblock_hits' );
-			if ( in_array( $hit['group'], array( 'scanner' ), true ) ) {
+			$threshold = (int) Settings::get( 'waf_autoblock_hits' ) * ( $fremd ? 5 : 1 );
+			if ( in_array( $hit['group'], array( 'scanner' ), true ) && ! $fremd ) {
 				$threshold = 1;
 			}
 			if ( $hits >= $threshold ) {

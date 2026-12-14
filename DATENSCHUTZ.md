@@ -6,8 +6,8 @@ Stand: Dezember 2026. **Entwurf, kein Rechtsrat.** Vor Veröffentlichung von Dat
 
 | Daten | Zweck | Dauer (Standard) |
 |---|---|---|
-| IP-Adresse, Zeitpunkt, aufgerufener Pfad (ohne Suchbegriffe), Art des Ereignisses, Benutzerart (Gast/Kunde/Admin) – **nur bei Sicherheitsereignissen** (blockierte Anfragen, falsche Anmeldungen, Sperren, 404-Flut, Rate-Limit), nicht bei normalen Seitenaufrufen | Abwehr von Angriffen, Nachvollziehen von Vorfällen | volle IP 7 Tage, danach gekürzt (z. B. `203.0.113.x`), Zeile wird nach 30 Tagen gelöscht |
-| Eingegebener Benutzername bei fehlgeschlagener Anmeldung (kann eine E-Mail-Adresse sein) | Erkennen von Angriffen auf Konten | wie oben, 30 Tage |
+| IP-Adresse, Zeitpunkt, aufgerufener Pfad (nur die Namen der Anfrage-Parameter, nie deren Werte; Zurücksetz-Schlüssel und Tokens gar nicht), Art des Ereignisses, Benutzerart (Gast/Kunde/Admin) – **nur bei Sicherheitsereignissen** (blockierte Anfragen, falsche Anmeldungen, Sperren, 404-Flut, Rate-Limit), nicht bei normalen Seitenaufrufen | Abwehr von Angriffen, Nachvollziehen von Vorfällen | volle IP 7 Tage, danach gekürzt (z. B. `203.0.113.x`), Zeile wird nach 30 Tagen gelöscht |
+| Eingegebener Benutzername bei fehlgeschlagener Anmeldung (kann eine E-Mail-Adresse sein) | Erkennen von Angriffen auf Konten | wie oben, 30 Tage; nach 7 Tagen gekürzt (z. B. „m***@…“) |
 | Aktive Sperren (IP, Grund, Ablauf) | Angreifer fernhalten | bis zum Ablauf der Sperre, danach 1 Tag |
 | Stündliche Zähler je Ereignisart | Statistik im Admin | ohne IP, nicht personenbezogen |
 | Passkeys / Authenticator-Daten der Konten (öffentlicher Schlüssel, Gerätename) | Zwei-Faktor-Anmeldung | bis zum Entfernen durch das Konto |
@@ -28,10 +28,10 @@ Die IP-Adressen werden nicht an Dritte übermittelt. Die Länder-Zuordnung gesch
 - **Bezeichnung:** Sicherheitsprotokoll der Website-Firewall
 - **Zweck:** IT-Sicherheit, Abwehr und Nachvollziehen von Angriffen
 - **Betroffene:** Besucher und Kunden der Website, Benutzer mit Konto
-- **Daten:** IP-Adresse (nach 7 Tagen gekürzt), Zeitstempel, Pfad, Ereignisart, Benutzerart, bei Fehlanmeldungen der eingegebene Benutzername
+- **Daten:** IP-Adresse (nach 7 Tagen gekürzt), Zeitstempel, Pfad (ohne Parameterwerte), Ereignisart, Benutzerart, bei Fehlanmeldungen der eingegebene Benutzername (nach 7 Tagen gekürzt)
 - **Rechtsgrundlage:** Art. 6 Abs. 1 lit. f DSGVO
 - **Empfänger:** keine (Hosting-Anbieter als Auftragsverarbeiter, Auftragsverarbeitungsvertrag vorhanden prüfen)
-- **Löschfrist:** 30 Tage (Einstellung „Protokoll aufbewahren“), Kürzung der IP nach 7 Tagen
+- **Löschfrist:** 30 Tage (Einstellung „Protokoll aufbewahren“), Kürzung von IP und Benutzername nach 7 Tagen; Textauszüge aus Anfragen höchstens 60 Zeichen und ohne E-Mail-Adressen. Auskunft und Löschung laufen über die WordPress-Werkzeuge „Personenbezogene Daten exportieren/löschen“
 - **Drittland:** keines
 - **Technische Maßnahmen:** Zugriff nur für Administratoren, IP-Kürzung, automatische Löschung
 

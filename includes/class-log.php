@@ -101,6 +101,7 @@ class Log {
 	 * @param string $event    Event-Schlüssel.
 	 * @param string $message  Text.
 	 * @param array  $args     severity, user_id, username, data.
+	 * @return int Datensatz-ID (0, wenn nichts geschrieben wurde).
 	 */
 	public static function add( $event, $message = '', array $args = array() ) {
 		global $wpdb;
@@ -125,7 +126,7 @@ class Log {
 			'user_id'  => (int) $args['user_id'],
 			'username' => mb_substr( (string) $args['username'], 0, 60 ),
 			'message'  => mb_substr( wp_strip_all_tags( (string) $message ), 0, 255 ),
-			'uri'      => mb_substr( $uri, 0, 255 ),
+			'uri'      => Datenschutz::safe_uri( $uri ),
 			'data'     => null === $args['data'] ? null : wp_json_encode( $args['data'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR ),
 		);
 		// Spalte erst schreiben, wenn das Schema-Upgrade gelaufen ist (sonst ginge der ganze Eintrag verloren).
@@ -138,7 +139,21 @@ class Log {
 		$wpdb->insert( $wpdb->prefix . 'fgs_log', $row ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$wpdb->suppress_errors( $suppress );
 
+		$id = (int) $wpdb->insert_id;
+
 		do_action( 'fgs_logged', $row );
+		return $id;
+	}
+
+	/**
+	 * Text eines Eintrags nachträglich ändern (Zähler „37-mal“).
+	 *
+	 * @param int    $id      Datensatz.
+	 * @param string $message Neuer Text.
+	 */
+	public static function bump( $id, $message ) {
+		global $wpdb;
+		$wpdb->update( $wpdb->prefix . 'fgs_log', array( 'message' => mb_substr( wp_strip_all_tags( (string) $message ), 0, 255 ) ), array( 'id' => (int) $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/**
@@ -250,6 +265,125 @@ class Log {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE created < %d", time() - $days * DAY_IN_SECONDS ) );
 		self::enforce_cap();
 		self::shorten_ips( (int) Settings::get( 'log_ip_shorten_days', 7 ) );
+		self::shorten_usernames( (int) Settings::get( 'log_ip_shorten_days', 7 ) );
+		update_option( 'fgs_last_prune', time(), false );
+	}
+
+	/**
+	 * Aufbewahrung auch ohne funktionierenden WP-Cron: bei Adminaufruf aufräumen, wenn der letzte Lauf über 36 Stunden her ist.
+	 */
+	public static function maybe_prune() {
+		if ( time() - (int) get_option( 'fgs_last_prune', 0 ) > 36 * HOUR_IN_SECONDS ) {
+			update_option( 'fgs_last_prune', time(), false ); // Sperre gegen gleichzeitige Aufrufe.
+			self::prune();
+		}
+	}
+
+	/**
+	 * Benutzernamen älterer Einträge kürzen (m***@…), wie die IP.
+	 *
+	 * @param int $days Alter in Tagen; 0 = nichts tun.
+	 * @param int $max  Höchstzahl verschiedener Namen je Lauf.
+	 * @return int Anzahl gekürzter Namen.
+	 */
+	public static function shorten_usernames( $days, $max = 1000 ) {
+		global $wpdb;
+		if ( $days < 1 ) {
+			return 0;
+		}
+		$table = $wpdb->prefix . 'fgs_log';
+		$cut   = time() - $days * DAY_IN_SECONDS;
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$names = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT username FROM {$table} WHERE created < %d AND username <> '' AND username NOT LIKE %s LIMIT %d", $cut, '%***%', $max ) );
+		foreach ( (array) $names as $name ) {
+			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET username = %s WHERE username = %s AND created < %d", Datenschutz::mask_user( $name ), $name, $cut ) );
+		}
+		// phpcs:enable
+		return count( (array) $names );
+	}
+
+	/**
+	 * WordPress-Exporter für Auskunftsersuchen (Einträge zu Benutzername oder Konto).
+	 *
+	 * @param array $exporters Exporter.
+	 * @return array
+	 */
+	public static function register_exporter( $exporters ) {
+		$exporters['fgs-log'] = array(
+			'exporter_friendly_name' => 'WP Firewall: Protokoll',
+			'callback'               => array( self::class, 'privacy_export' ),
+		);
+		return $exporters;
+	}
+
+	/**
+	 * WordPress-Eraser (Benutzername wird anonymisiert, die Zeile bleibt für Zählungen).
+	 *
+	 * @param array $erasers Eraser.
+	 * @return array
+	 */
+	public static function register_eraser( $erasers ) {
+		$erasers['fgs-log'] = array(
+			'eraser_friendly_name' => 'WP Firewall: Protokoll',
+			'callback'             => array( self::class, 'privacy_erase' ),
+		);
+		return $erasers;
+	}
+
+	/**
+	 * Einträge zu einer E-Mail-Adresse (als Benutzername, Konto oder gekürzt nicht auffindbar).
+	 *
+	 * @param string $email E-Mail.
+	 * @return array Zeilen.
+	 */
+	private static function privacy_rows( $email ) {
+		global $wpdb;
+		$table = $wpdb->prefix . 'fgs_log';
+		$user  = get_user_by( 'email', $email );
+		$id    = $user ? (int) $user->ID : 0;
+		$login = $user ? (string) $user->user_login : '';
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, created, event, message, username, ip FROM {$table} WHERE username IN (%s, %s) OR (user_id = %d AND %d > 0) ORDER BY id DESC LIMIT 500", $email, $login, $id, $id ), ARRAY_A );
+	}
+
+	/**
+	 * Exporter.
+	 *
+	 * @param string $email E-Mail.
+	 * @return array
+	 */
+	public static function privacy_export( $email ) {
+		$items = array();
+		foreach ( self::privacy_rows( (string) $email ) as $r ) {
+			$items[] = array(
+				'group_id'    => 'fgs-log',
+				'group_label' => 'Sicherheitsprotokoll',
+				'item_id'     => 'fgs-log-' . $r['id'],
+				'data'        => array(
+					array( 'name' => 'Zeit', 'value' => wp_date( 'd.m.Y H:i', (int) $r['created'] ) ),
+					array( 'name' => 'Ereignis', 'value' => $r['event'] ),
+					array( 'name' => 'Benutzername', 'value' => $r['username'] ),
+					array( 'name' => 'IP', 'value' => $r['ip'] ),
+				),
+			);
+		}
+		return array( 'data' => $items, 'done' => true );
+	}
+
+	/**
+	 * Eraser.
+	 *
+	 * @param string $email E-Mail.
+	 * @return array
+	 */
+	public static function privacy_erase( $email ) {
+		global $wpdb;
+		$n = 0;
+		foreach ( self::privacy_rows( (string) $email ) as $r ) {
+			$wpdb->update( $wpdb->prefix . 'fgs_log', array( 'username' => '***', 'ip' => Stats::mask_ip( (string) $r['ip'] ) ), array( 'id' => (int) $r['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			++$n;
+		}
+		return array( 'items_removed' => $n, 'items_retained' => 0, 'messages' => array(), 'done' => true );
 	}
 	/**
 	 * IPs älterer Einträge kürzen (203.0.113.x). Die Zeile bleibt für Zählungen erhalten.

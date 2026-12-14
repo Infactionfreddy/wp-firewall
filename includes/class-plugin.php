@@ -85,7 +85,11 @@ final class Plugin {
 		Stats::instance()->register();
 		Live::instance()->register();
 
+		add_filter( 'wp_privacy_personal_data_exporters', array( Log::class, 'register_exporter' ) );
+		add_filter( 'wp_privacy_personal_data_erasers', array( Log::class, 'register_eraser' ) );
+
 		if ( is_admin() ) {
+			add_action( 'admin_init', array( Log::class, 'maybe_prune' ) );
 			Admin::instance()->register();
 			Widget::register();
 		}

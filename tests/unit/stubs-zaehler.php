@@ -35,6 +35,10 @@ namespace FGShield {
 		public static $rows = array();
 		public static function add( $event, $message = '', array $args = array() ) {
 			self::$rows[] = array( 'event' => $event, 'message' => $message, 'args' => $args );
+			return count( self::$rows );
+		}
+		public static function bump( $id, $message ) {
+			self::$rows[ $id - 1 ]['message'] = $message;
 		}
 		public static function events() {
 			return array_column( self::$rows, 'event' );
