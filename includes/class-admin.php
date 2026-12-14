@@ -48,7 +48,7 @@ class Admin {
 		add_action( 'admin_notices', array( $this, 'global_notices' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( FGS_FILE ), array( $this, 'action_links' ) );
 
-		foreach ( array( 'save', 'block_add', 'block_remove', 'allow_self', 'htaccess', 'mu', 'export', 'import', 'log_export', 'log_clear', 'test_mail', 'update_check', 'geoip', 'login_unlock', 'scharfcheck' ) as $a ) {
+		foreach ( array( 'save', 'block_add', 'block_remove', 'allow_self', 'htaccess', 'mu', 'export', 'import', 'log_export', 'log_clear', 'test_mail', 'update_check', 'geoip', 'login_unlock', 'scharfcheck', 'lern_ausnahme' ) as $a ) {
 			add_action( 'admin_post_fgs_' . $a, array( $this, 'handle_' . $a ) );
 		}
 	}
@@ -97,6 +97,10 @@ class Admin {
 					'wochentage' => array( 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So' ),
 				)
 			);
+		}
+		if ( isset( $_GET['tab'] ) && 'lernmodus' === sanitize_key( wp_unslash( $_GET['tab'] ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			wp_enqueue_style( 'fgs-optik', FGS_URL . 'assets/css/optik.css', array(), FGS_VERSION );
+			wp_enqueue_script( 'fgs-lernmodus', FGS_URL . 'assets/js/lernmodus.js', array(), FGS_VERSION, true );
 		}
 		if ( isset( $_GET['tab'] ) && 'live' === sanitize_key( wp_unslash( $_GET['tab'] ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			wp_enqueue_style( 'fgs-optik', FGS_URL . 'assets/css/optik.css', array(), FGS_VERSION );
@@ -154,6 +158,7 @@ class Admin {
 			'dashboard' => 'Übersicht',
 			'statistik' => 'Statistik',
 			'live'      => 'Live',
+			'lernmodus' => 'Lernmodus',
 			'schutz'    => 'Anmeldeschutz',
 			'herkunft'  => 'Herkunft',
 			'firewall'  => 'Firewall',
@@ -279,6 +284,10 @@ class Admin {
 				break;
 			case 'live':
 				$this->tab_live();
+				break;
+			case 'lernmodus':
+				$t = isset( $_GET['tage'] ) ? absint( $_GET['tage'] ) : 7; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				Lernauswertung::render( $t, $this->url( 'lernmodus' ) );
 				break;
 			case 'herkunft':
 				wp_enqueue_style( 'fgs-optik', FGS_URL . 'assets/css/optik.css', array(), FGS_VERSION );
@@ -1027,6 +1036,18 @@ define( \'FGS_DISABLE\', true );           // Plugin komplett aussetzen</pre><p 
 		check_admin_referer( 'fgs_scharfcheck' );
 		set_transient( 'fgs_scharfcheck_' . get_current_user_id(), Selbstcheck::lauf( Selbstcheck::umgebung() ), 10 * MINUTE_IN_SECONDS );
 		$this->back( 'tools' );
+	}
+
+	/**
+	 * Ausnahme aus der Lernmodus-Auswertung übernehmen (Recht, Nonce, Prüfung der Zeile).
+	 */
+	public function handle_lern_ausnahme() {
+		$this->require_cap();
+		check_admin_referer( 'fgs_lern_ausnahme' );
+		$zeile = isset( $_POST['zeile'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['zeile'] ) ) ) : '';
+		$r     = Lernauswertung::uebernehmen( $zeile );
+		$this->flash( esc_html( $r[0] ), $r[1] );
+		$this->back( 'lernmodus' );
 	}
 
 	/**
