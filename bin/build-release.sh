@@ -27,10 +27,15 @@ if ( false === $key || SODIUM_CRYPTO_SIGN_SECRETKEYBYTES !== strlen( $key ) ) {
 $zip = $argv[1];
 $sig = sodium_crypto_sign_detached( file_get_contents( $zip ), $key );
 file_put_contents( $zip . ".sig", base64_encode( $sig ) );
+// Signiertes Manifest (Version, Dateiname, SHA-256, min_installed): das Plugin prüft es vor dem Entpacken (Rückfall-/Austausch-Schutz).
+$man = json_encode( array( "version" => $argv[2], "file" => basename( $zip ), "sha256" => hash_file( "sha256", $zip ), "min_installed" => "1.0.0" ), JSON_UNESCAPED_SLASHES );
+$mfile = dirname( $zip ) . "/wp-firewall-" . $argv[2] . ".json";
+file_put_contents( $mfile, $man );
+file_put_contents( $mfile . ".sig", base64_encode( sodium_crypto_sign_detached( $man, $key ) ) );
 // Gegenprobe mit dem im Plugin hinterlegten öffentlichen Schlüssel.
 preg_match_all( "/\x27([A-Za-z0-9+\/]{43}=)\x27/", file_get_contents( "includes/class-updater.php" ), $m );
 foreach ( $m[1] as $pub ) { if ( sodium_crypto_sign_verify_detached( $sig, file_get_contents( $zip ), base64_decode( $pub ) ) ) { echo "Signatur passt zu eingebautem Schlüssel\n"; exit( 0 ); } }
 fwrite( STDERR, "Signaturschlüssel passt nicht zum öffentlichen Schlüssel im Plugin\n" ); exit( 1 );
-' "dist/wp-firewall-$V.zip"
+' "dist/wp-firewall-$V.zip" "$V"
 (cd dist && sha256sum "wp-firewall-$V.zip" > "wp-firewall-$V.zip.sha256")
 ls -l dist

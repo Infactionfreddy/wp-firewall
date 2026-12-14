@@ -34,6 +34,16 @@ class Updater {
 		'kPsxPb0WprzrEBF+HUHWbGMVyAK8XoKn0GcNocLoAVk=',
 	);
 
+	const MAX_MANIFEST = 4096;
+	const MAX_SIG      = 200;
+	const MAX_PACKAGE  = 20971520;
+
+	/**
+	 * Manifest Pflicht? Übergang: Releases bis 1.4.0 haben keine Manifestdatei. Mit dem Release, das die Manifestdatei erstmals mitliefert,
+	 * kann dies auf true gesetzt werden (oder per Filter fgs_update_manifest_required), danach wird ein Paket ohne Manifest abgelehnt.
+	 */
+	const MANIFEST_PFLICHT = false;
+
 	/**
 	 * Instanz.
 	 *
@@ -51,6 +61,15 @@ class Updater {
 			self::$instance = new self();
 		}
 		return self::$instance;
+	}
+
+	/**
+	 * User-Agent der GitHub-Abfrage (ohne Adresse des Shops).
+	 *
+	 * @return string
+	 */
+	public static function user_agent() {
+		return 'WP-Firewall/' . FGS_VERSION;
 	}
 
 	/**
@@ -94,7 +113,7 @@ class Updater {
 				'headers' => array(
 					'Accept'               => 'application/vnd.github+json',
 					'X-GitHub-Api-Version' => '2022-11-28',
-					'User-Agent'           => 'WP-Firewall/' . FGS_VERSION . '; ' . home_url(),
+					'User-Agent'           => self::user_agent(),
 				),
 			)
 		);
@@ -296,17 +315,133 @@ class Updater {
 			return $file;
 		}
 
-		$sig_response = wp_remote_get( $package . '.sig', array( 'timeout' => 30 ) );
-		$signature    = is_wp_error( $sig_response ) ? '' : trim( (string) wp_remote_retrieve_body( $sig_response ) );
-
-		if ( ! self::verify_file( $file, $signature ) ) {
-			wp_delete_file( $file );
-			Log::add( 'update_rejected', 'Update-Paket mit ungültiger oder fehlender Signatur verworfen', array( 'severity' => Log::CRITICAL, 'data' => array( 'package' => $package ) ) );
-			return new \WP_Error( 'fgs_update_signature', 'WP Firewall: Die Signatur des Update-Pakets ist ungültig. Das Update wurde aus Sicherheitsgründen abgebrochen.' );
+		// Tag-Version und Dateiversion der Adresse müssen übereinstimmen (…/download/v1.5.0/wp-firewall-1.5.0.zip).
+		$tag = '';
+		if ( preg_match( '#/releases/download/v?(\d+\.\d+\.\d+)/wp-firewall-(\d+\.\d+\.\d+)\.zip$#i', (string) $package, $pm ) && $pm[1] === $pm[2] ) {
+			$tag = $pm[1];
 		}
 
-		Log::add( 'update_verified', 'Signiertes Update-Paket verifiziert', array( 'data' => array( 'package' => basename( $package ) ) ) );
+		$sig_response = wp_remote_get( $package . '.sig', array( 'timeout' => 30, 'limit_response_size' => self::MAX_SIG + 1, 'headers' => array( 'User-Agent' => self::user_agent() ) ) );
+		$signature    = is_wp_error( $sig_response ) ? '' : trim( (string) wp_remote_retrieve_body( $sig_response ) );
+		$key          = ( '' !== $tag && filesize( $file ) <= self::MAX_PACKAGE ) ? self::verify_file_key( $file, $signature ) : '';
+		$fehler       = '' === $key ? 'Paketsignatur ungültig oder fehlt' : '';
+
+		// Manifest: 404 = Release ohne Manifest (Übergang); jede andere Störung bricht ab (fail-closed).
+		$manifest = null;
+		$msig     = '';
+		if ( '' === $fehler ) {
+			$murl = preg_replace( '/\.zip$/', '.json', (string) $package );
+			$mres = wp_remote_get( $murl, array( 'timeout' => 30, 'limit_response_size' => self::MAX_MANIFEST + 1, 'headers' => array( 'User-Agent' => self::user_agent() ) ) );
+			$code = is_wp_error( $mres ) ? 0 : (int) wp_remote_retrieve_response_code( $mres );
+			if ( 200 === $code ) {
+				$manifest = (string) wp_remote_retrieve_body( $mres );
+				$sres     = wp_remote_get( $murl . '.sig', array( 'timeout' => 30, 'limit_response_size' => self::MAX_SIG + 1, 'headers' => array( 'User-Agent' => self::user_agent() ) ) );
+				$msig     = is_wp_error( $sres ) ? '' : trim( (string) wp_remote_retrieve_body( $sres ) );
+			} elseif ( 404 !== $code ) {
+				$fehler = 'Manifest nicht abrufbar (Status ' . $code . ')';
+			}
+		}
+		if ( '' === $fehler ) {
+			$check = self::pruefe_paket( $file, $tag, FGS_VERSION, $manifest, $msig );
+			$fehler = $check['ok'] ? '' : $check['grund'];
+		}
+
+		update_option(
+			'fgs_update_last',
+			array(
+				'version'    => '' !== $tag ? $tag : basename( (string) $package ),
+				'schluessel' => $key,
+				'manifest'   => null !== $manifest,
+				'ergebnis'   => '' === $fehler ? ( null === $manifest ? 'ok, ohne Manifest (Übergang)' : 'ok' ) : 'abgelehnt: ' . $fehler,
+				'zeit'       => time(),
+			),
+			false
+		);
+
+		if ( '' !== $fehler ) {
+			wp_delete_file( $file );
+			Log::add( 'update_rejected', 'Update-Paket abgelehnt: ' . $fehler, array( 'severity' => Log::CRITICAL, 'data' => array( 'package' => $package ) ) );
+			return new \WP_Error( 'fgs_update_signature', 'WP Firewall: Das Update-Paket wurde aus Sicherheitsgründen abgelehnt (' . $fehler . ').' );
+		}
+
+		Log::add( 'update_verified', 'Signiertes Update-Paket verifiziert', array( 'data' => array( 'package' => basename( $package ), 'schluessel' => $key, 'manifest' => null !== $manifest ) ) );
 		return $file;
+	}
+
+	/**
+	 * Prüft ein heruntergeladenes Paket: Version nur vorwärts, Manifest (signiert, Hash, Version, Dateiname), Plugin-Kopf im ZIP.
+	 * Die Paket-Signatur selbst wird vorher mit verify_file_key() geprüft.
+	 *
+	 * @param string      $zip          Pfad zur ZIP-Datei.
+	 * @param string      $tag          Version laut Release-Tag/Adresse.
+	 * @param string      $installed    Installierte Version.
+	 * @param string|null $manifest     Inhalt der Manifestdatei (null = keine vorhanden).
+	 * @param string      $manifest_sig Base64-Signatur des Manifests.
+	 * @return array ok, grund, schluessel (Kennung des Signaturschlüssels), manifest (bool).
+	 */
+	public static function pruefe_paket( $zip, $tag, $installed, $manifest = null, $manifest_sig = '' ) {
+		$res = array( 'ok' => false, 'grund' => '', 'schluessel' => '', 'manifest' => null !== $manifest );
+		if ( ! preg_match( '/^\d+\.\d+\.\d+$/', (string) $tag ) ) {
+			$res['grund'] = 'Version im Tag ungültig';
+			return $res;
+		}
+		if ( ! version_compare( $tag, $installed, '>' ) ) {
+			$res['grund'] = 'Rückfall: ' . $tag . ' ist nicht neuer als die installierte Version ' . $installed;
+			return $res;
+		}
+		if ( null !== $manifest ) {
+			if ( strlen( $manifest ) > self::MAX_MANIFEST ) {
+				$res['grund'] = 'Manifest zu groß';
+				return $res;
+			}
+			$res['schluessel'] = self::verify_bytes( $manifest, $manifest_sig );
+			$m                 = json_decode( $manifest, true );
+			if ( '' === $res['schluessel'] ) {
+				$res['grund'] = 'Manifest-Signatur ungültig';
+			} elseif ( ! is_array( $m ) || ! isset( $m['version'], $m['file'], $m['sha256'] ) || ! is_string( $m['version'] ) || ! is_string( $m['file'] ) || ! is_string( $m['sha256'] ) ) {
+				$res['grund'] = 'Manifest unvollständig';
+			} elseif ( $m['version'] !== $tag ) {
+				$res['grund'] = 'Manifest-Version ' . $m['version'] . ' passt nicht zum Tag ' . $tag;
+			} elseif ( 'wp-firewall-' . $tag . '.zip' !== $m['file'] ) {
+				$res['grund'] = 'Dateiname im Manifest passt nicht';
+			} elseif ( ! hash_equals( strtolower( $m['sha256'] ), (string) hash_file( 'sha256', $zip ) ) ) {
+				$res['grund'] = 'Hash des Pakets passt nicht zum Manifest';
+			} elseif ( isset( $m['min_installed'] ) && is_string( $m['min_installed'] ) && version_compare( $installed, $m['min_installed'], '<' ) ) {
+				$res['grund'] = 'Erst auf ' . $m['min_installed'] . ' aktualisieren';
+			}
+			if ( '' !== $res['grund'] ) {
+				return $res;
+			}
+		} elseif ( apply_filters( 'fgs_update_manifest_required', self::MANIFEST_PFLICHT ) ) {
+			$res['grund'] = 'Manifestdatei fehlt';
+			return $res;
+		}
+		$kopf = self::zip_version( $zip );
+		if ( null !== $kopf && $kopf !== $tag ) {
+			$res['grund'] = 'Plugin-Version im Paket (' . ( '' === $kopf ? 'unbekannt' : $kopf ) . ') passt nicht zum Tag ' . $tag;
+			return $res;
+		}
+		$res['ok'] = true;
+		return $res;
+	}
+
+	/**
+	 * Version aus dem Plugin-Kopf im ZIP (null, wenn ZipArchive fehlt; '' wenn nicht lesbar).
+	 *
+	 * @param string $zip Pfad.
+	 * @return string|null
+	 */
+	private static function zip_version( $zip ) {
+		if ( ! class_exists( '\ZipArchive' ) ) {
+			return null;
+		}
+		$z = new \ZipArchive();
+		if ( true !== $z->open( $zip ) ) {
+			return '';
+		}
+		$head = (string) $z->getFromName( 'wp-firewall/wp-firewall.php', 4096 );
+		$z->close();
+		return preg_match( '/^[ \t\/*#@]*Version:\s*(\d+\.\d+\.\d+)\s*$/m', $head, $m ) ? $m[1] : '';
 	}
 
 	/**
@@ -328,21 +463,45 @@ class Updater {
 	 * @return bool
 	 */
 	public static function verify_file( $file, $signature ) {
-		if ( ! function_exists( 'sodium_crypto_sign_verify_detached' ) || ! is_readable( $file ) ) {
-			return false;
+		return '' !== self::verify_file_key( $file, $signature );
+	}
+
+	/**
+	 * Wie verify_file(), liefert die Kennung des passenden Schlüssels ('' = ungültig).
+	 *
+	 * @param string $file      Pfad.
+	 * @param string $signature Base64-Signatur.
+	 * @return string
+	 */
+	public static function verify_file_key( $file, $signature ) {
+		if ( ! is_readable( $file ) || filesize( $file ) > self::MAX_PACKAGE ) {
+			return '';
 		}
-		$sig = base64_decode( (string) $signature, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
+		return self::verify_bytes( (string) file_get_contents( $file ), $signature ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	}
+
+	/**
+	 * Ed25519-Signatur von Daten gegen alle vertrauten Schlüssel prüfen (mehrere Schlüssel erlauben die Rotation).
+	 *
+	 * @param string $data      Daten.
+	 * @param string $signature Base64-Signatur (höchstens 200 Zeichen).
+	 * @return string Kennung (letzte 8 Zeichen des SHA-256 des öffentlichen Schlüssels) oder ''.
+	 */
+	public static function verify_bytes( $data, $signature ) {
+		if ( ! function_exists( 'sodium_crypto_sign_verify_detached' ) || strlen( (string) $signature ) > self::MAX_SIG ) {
+			return '';
+		}
+		$sig = base64_decode( trim( (string) $signature ), true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
 		if ( false === $sig || SODIUM_CRYPTO_SIGN_BYTES !== strlen( $sig ) ) {
-			return false;
+			return '';
 		}
-		$data = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		foreach ( apply_filters( 'fgs_update_public_keys', self::PUBLIC_KEYS ) as $key ) {
 			$pub = base64_decode( (string) $key, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
-			if ( false !== $pub && SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES === strlen( $pub ) && sodium_crypto_sign_verify_detached( $sig, $data, $pub ) ) {
-				return true;
+			if ( false !== $pub && SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES === strlen( $pub ) && sodium_crypto_sign_verify_detached( $sig, (string) $data, $pub ) ) {
+				return substr( hash( 'sha256', $pub ), -8 );
 			}
 		}
-		return false;
+		return '';
 	}
 
 	/**

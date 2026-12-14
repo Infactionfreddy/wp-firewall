@@ -1002,6 +1002,10 @@ define( \'FGS_DISABLE\', true );           // Plugin komplett aussetzen</pre><p 
 			$release && version_compare( $release['version'], FGS_VERSION, '>' ) ? '<a class="button button-primary" href="' . esc_url( admin_url( 'plugins.php' ) ) . '">Jetzt aktualisieren</a>' : ( $release ? '<span class="fgs-badge fgs-badge-ok">aktuell</span>' : '' ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		);
 		echo '<p class="description">Updates kommen aus <a href="https://github.com/' . esc_attr( Updater::REPO ) . '/releases" target="_blank" rel="noopener">GitHub Releases</a> und werden vor der Installation per Ed25519-Signatur geprüft. Manipulierte oder unsignierte Pakete werden abgelehnt. Automatische Updates lassen sich in der Plugin-Liste aktivieren.</p>';
+		$last = get_option( 'fgs_update_last' );
+		if ( is_array( $last ) ) {
+			printf( '<p class="description">Zuletzt geprüft: Version <strong>%1$s</strong>, Schlüssel-Kennung <code>%2$s</code>, Ergebnis: %3$s (%4$s)</p>', esc_html( (string) $last['version'] ), esc_html( '' !== (string) $last['schluessel'] ? (string) $last['schluessel'] : '–' ), esc_html( (string) $last['ergebnis'] ), esc_html( wp_date( 'd.m.Y H:i', (int) $last['zeit'] ) ) );
+		}
 		printf( '<form method="post" action="%1$s">%2$s<input type="hidden" name="action" value="fgs_update_check"><button class="button">Jetzt nach Updates suchen</button></form></div>', $post, wp_nonce_field( 'fgs_update_check', '_wpnonce', true, false ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 		$this->settings_form( 'tools' );
