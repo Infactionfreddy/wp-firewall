@@ -128,7 +128,9 @@ class Firewall {
 
 		// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
 		$skip = self::staff_skip_groups( $this->raw_request_path(), $user_id, $this->rest_route_param() ); // phpcs:ignore WordPress.Security
-		$hit  = $this->evaluate( $this->collect_inputs(), array( 'skip_groups' => $skip ) );
+		$ctx  = self::exceptions( Settings::lines( 'waf_allow_paths' ), $this->request_path(), $this->query_strings() );
+		$ctx['skip_groups'] = array_values( array_unique( array_merge( $skip, $ctx['skip_groups'] ) ) );
+		$hit  = $this->evaluate( $this->collect_inputs(), $ctx );
 		if ( null === $hit ) {
 			return;
 		}
@@ -157,6 +159,99 @@ class Firewall {
 				Log::bump( $id, $text . sprintf( ' (%d-mal in einer Minute)', $n ) );
 			}
 		}
+	}
+
+	/**
+	 * Ausnahmen für diese Anfrage: Zeilen REGEL@/pfad/, REGEL@/pfad/?name=wert und REGEL@parametername (Einstellung „Ausgenommene Pfade“)
+	 * sowie die abschaltbaren Shop-Vorlagen (nur XSS-Gruppe).
+	 *
+	 * @param string[] $lines Zeilen.
+	 * @param string   $path  Normalisierter Pfad der Anfrage.
+	 * @param array    $query Query-Parameter der Anfrage.
+	 * @return array skip_groups, skip_rules, skip_params.
+	 */
+	public static function exceptions( array $lines, $path, array $query = array() ) {
+		$out  = array( 'skip_groups' => array(), 'skip_rules' => array(), 'skip_params' => array() );
+		$path = self::normalize_path( (string) $path );
+		foreach ( $lines as $line ) {
+			if ( ! preg_match( '/^([A-Z]+-\d{3})@(.+)$/', trim( (string) $line ), $m ) ) {
+				continue;
+			}
+			$spec = $m[2];
+			if ( '/' !== $spec[0] ) {
+				if ( preg_match( '/^[A-Za-z0-9_\-\[\]]+$/', $spec ) ) {
+					$out['skip_params'][ $m[1] ][] = $spec;
+				}
+				continue;
+			}
+			$cond = '';
+			if ( false !== strpos( $spec, '?' ) ) {
+				list( $spec, $cond ) = explode( '?', $spec, 2 );
+			}
+			// Der ganze Shop nur mit Query-Bedingung; ohne sie darf „/“ nie eine Regel ausnehmen.
+			if ( '/' === $spec ? ( '' === $cond || '/' !== $path ) : ! self::path_prefix_match( $path, $spec ) ) {
+				continue;
+			}
+			if ( '' !== $cond ) {
+				parse_str( $cond, $want );
+				foreach ( $want as $name => $value ) {
+					if ( ! isset( $query[ $name ] ) || ! is_string( $query[ $name ] ) || (string) $value !== $query[ $name ] ) {
+						continue 2;
+					}
+				}
+			}
+			$out['skip_rules'][ $m[1] ] = true;
+		}
+		if ( Settings::get( 'waf_vorlagen' ) ) {
+			$vorlage = '/' === $path && isset( $query['wc-api'] );
+			foreach ( array( '/wp-json/wc/store/', '/wc-ajax/', '/wp-json/royals/v1/', '/wc-api/' ) as $prefix ) {
+				$vorlage = $vorlage || self::path_prefix_match( $path, $prefix );
+			}
+			if ( $vorlage ) {
+				$out['skip_groups'][] = 'xss';
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Liegt der Pfad unter dem Präfix (an Pfadgrenzen)?
+	 *
+	 * @param string $path   Normalisierter Pfad.
+	 * @param string $prefix Präfix.
+	 * @return bool
+	 */
+	private static function path_prefix_match( $path, $prefix ) {
+		$prefix = self::normalize_path( $prefix );
+		if ( '/' === $prefix || '' === $prefix ) {
+			return false;
+		}
+		return $path === rtrim( $prefix, '/' ) || 0 === strpos( $path, rtrim( $prefix, '/' ) . '/' );
+	}
+
+	/**
+	 * Gehört der Parameter zu einer Ausnahme (Name gleich oder letzter Teil von body[a][name])?
+	 *
+	 * @param string   $param Parameter-Schlüssel der Eingabe.
+	 * @param string[] $names Ausgenommene Namen.
+	 * @return bool
+	 */
+	private static function param_excepted( $param, array $names ) {
+		foreach ( $names as $n ) {
+			if ( $param === $n || substr( $param, -strlen( $n ) - 2 ) === '[' . $n . ']' ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Query-Parameter der Anfrage (nur Texte).
+	 *
+	 * @return array
+	 */
+	private function query_strings() {
+		return array_filter( (array) $_GET, 'is_string' ); // phpcs:ignore WordPress.Security.NonceVerification
 	}
 
 	/**
@@ -457,12 +552,14 @@ class Firewall {
 	 * Prüft gesammelte Eingaben gegen die aktiven Regeln.
 	 *
 	 * @param array $inputs target => [ param => value ].
-	 * @param array $ctx    Optional: skip_groups (Regelgruppen, die für diese Anfrage entfallen).
+	 * @param array $ctx    Optional: skip_groups (Gruppen), skip_rules (Regel-ID => true), skip_params (Regel-ID => Parameternamen); entfallen für diese Anfrage.
 	 * @return array|null Treffer.
 	 */
 	public function evaluate( array $inputs, array $ctx = array() ) {
 		$disabled = array_map( 'strtoupper', Settings::lines( 'waf_disabled_rules' ) );
 		$skip     = isset( $ctx['skip_groups'] ) ? (array) $ctx['skip_groups'] : array();
+		$skip_r   = isset( $ctx['skip_rules'] ) ? (array) $ctx['skip_rules'] : array();
+		$skip_p   = isset( $ctx['skip_params'] ) ? (array) $ctx['skip_params'] : array();
 		$groups   = array(
 			'sqli'      => Settings::get( 'waf_sqli' ),
 			'xss'       => Settings::get( 'waf_xss' ),
@@ -473,7 +570,7 @@ class Firewall {
 		);
 
 		foreach ( self::rules() as $rule ) {
-			if ( empty( $groups[ $rule['group'] ] ) || in_array( $rule['group'], $skip, true ) || in_array( $rule['id'], $disabled, true ) ) {
+			if ( empty( $groups[ $rule['group'] ] ) || in_array( $rule['group'], $skip, true ) || isset( $skip_r[ $rule['id'] ] ) || in_array( $rule['id'], $disabled, true ) ) {
 				continue;
 			}
 			foreach ( $rule['targets'] as $target ) {
@@ -481,7 +578,7 @@ class Firewall {
 					continue;
 				}
 				foreach ( $inputs[ $target ] as $param => $value ) {
-					if ( '' === $value ) {
+					if ( '' === $value || ( isset( $skip_p[ $rule['id'] ] ) && self::param_excepted( (string) $param, (array) $skip_p[ $rule['id'] ] ) ) ) {
 						continue;
 					}
 					// Regeln mit eigenem, linearem Scanner prüfen den ganzen Wert am Stück
@@ -750,6 +847,9 @@ class Firewall {
 		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$path = $this->request_path();
 		foreach ( Settings::lines( 'waf_allow_paths' ) as $prefix ) {
+			if ( preg_match( '/^[A-Z]+-\d{3}@/', $prefix ) ) {
+				continue; // REGEL@…-Zeilen nehmen nur diese eine Regel aus (exceptions()).
+			}
 			$prefix = self::normalize_path( $prefix );
 			if ( '/' === $prefix || '' === $prefix ) {
 				continue; // Alles ausnehmen ist nicht erlaubt.
