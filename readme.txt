@@ -67,7 +67,7 @@ fgs_waf_rules, fgs_waf_skip_request, fgs_waf_bypass_capability, fgs_ip_allowlist
 * Allowlist/Proxy-Liste: ungültige und zu breite Einträge (z. B. 0.0.0.0/0) werden abgelehnt; „Meine IP“ nur mit eingestellter IP-Quelle; Knopf „Vor dem Scharfschalten prüfen“.
 * Protokoll datensparsam: Pfad ohne Parameterwerte, kurze Textauszüge, Benutzernamen nach 7 Tagen gekürzt, Log-Flut gedrosselt, Aufräumen ohne WP-Cron, WP-Datenschutz-Exporter/-Eraser.
 * Ausnahmen je Regel (REGEL@/pfad/, REGEL@feld, REGEL@/?name=wert) und abschaltbare Shop-Vorlagen.
-* Rate-Limit je Gruppe (Seiten, Login, Ajax, REST) nach der Pfad-Ausnahme, drosseln oder sperren; Konto-Bremse bei Fehlanmeldungen über viele IPs; Passwort-vergessen-Grenze.
+* Rate-Limit je Gruppe (Seiten, Login, Ajax, REST) nach der Pfad-Ausnahme, drosseln oder sperren; verzögerte Antworten bei wiederholten Fehlanmeldungen derselben IP auf ein Konto; Passwort-vergessen-Grenze je IP.
 
 = 1.3.0 =
 * Regeln je Benutzerart: Backend- und REST-Schreibzugriffe von Kunden zunächst im Lernmodus protokollieren, optional blockieren.

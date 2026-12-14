@@ -56,6 +56,20 @@ check( in_array( 'xss', Firewall::exceptions( array(), '/', array( 'wc-api' => '
 $GLOBALS['__filters'] = array();
 check( array() === Firewall::exceptions( array(), '/kasse/', array() )['skip_groups'], 'Kasse-Seite: keine Vorlage' );
 check( array( 'xss' ) === $c['skip_groups'], 'Vorlagen lockern nur XSS' );
+echo "wc-api und rest_route:\n";
+set_opt( array( 'waf_vorlagen' => 1 ) );
+check( array() === Firewall::exceptions( array(), '/wc-api', array() )['skip_groups'] && array() === Firewall::exceptions( array(), '/wc-api/', array() )['skip_groups'], '/wc-api/ ohne Gateway: keine Befreiung' );
+check( array( 'xss' ) === Firewall::exceptions( array(), '/wc-api/WC_Gateway_Paypal', array() )['skip_groups'], '/wc-api/WC_Gateway_Paypal: Befreiung' );
+check( array() === Firewall::exceptions( array(), '/wc-api/evil', array() )['skip_groups'], '/wc-api/evil: keine' );
+check( array() === Firewall::exceptions( array(), '/wc-api/WC_Gateway_Paypal', array( 'wc-api' => 'evil' ) )['skip_groups'], 'Pfad bekannt, ?wc-api=evil: keine' );
+check( array() === Firewall::exceptions( array(), '/wc-api/evil', array( 'wc-api' => 'WC_Gateway_Paypal' ) )['skip_groups'], 'Pfad unbekannt, ?wc-api bekannt: keine' );
+check( array() === Firewall::exceptions( array(), '/wp-json/wc/store/v1/cart', array(), '/wp-json/wc/store/v1/cart', '' )['skip_groups'], 'rest_route leer + Pfad Store-API: keine Befreiung' );
+check( array() === Firewall::exceptions( array(), '/wp-json/wc/store/v1/cart', array(), '/wp-json/wc/store/v1/cart', '/andere' )['skip_groups'], 'rest_route=/andere + Pfad Store-API: keine' );
+check( array( 'xss' ) === Firewall::exceptions( array(), '/wp-json/wc/store/v1/cart', array(), '/wp-json/wc/store/v1/cart', null )['skip_groups'], 'ohne rest_route: Pfad gilt' );
+$GLOBALS['__caps'] = array( 6 => array( 'manage_options' => true ) );
+function user_can( $id, $cap ) { return ! empty( $GLOBALS['__caps'][ $id ][ $cap ] ); }
+check( array() === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 6, '' ), 'staff: rest_route leer = keine Befreiung' );
+check( array( 'xss' ) === Firewall::staff_skip_groups( '/wp-json/wp/v2/posts', 6, null ), 'staff: ohne rest_route Pfad gilt' );
 echo "Umgehungen der Vorlagen:\n";
 foreach ( array( '/wp-json/wc/store/../../wp/v2/x', '/wc-ajax//x', '/wc-ajax/%2e%2e/x', '/wc-ajax/x;y', '/wc-ajax\\x', '/x/wc-ajax/y' ) as $raw ) {
 	check( array() === Firewall::exceptions( array(), Firewall::normalize_path( $raw ), array(), $raw )['skip_groups'], 'Roh-Pfad ohne Befreiung: ' . $raw );

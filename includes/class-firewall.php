@@ -168,7 +168,7 @@ class Firewall {
 	 * @param string   $rest_route Wert von rest_route aus GET/POST.
 	 * @return array skip_groups, skip_rules, skip_params.
 	 */
-	public static function exceptions( array $lines, $path, array $query = array(), $raw_path = null, $rest_route = '' ) {
+	public static function exceptions( array $lines, $path, array $query = array(), $raw_path = null, $rest_route = null ) {
 		$out  = array( 'skip_groups' => array(), 'skip_rules' => array(), 'skip_params' => array() );
 		$path = self::normalize_path( (string) $path );
 		foreach ( $lines as $line ) {
@@ -200,7 +200,7 @@ class Firewall {
 			}
 			$out['skip_rules'][ $m[1] ] = true;
 		}
-		if ( Settings::get( 'waf_vorlagen' ) && self::vorlage_gilt( null === $raw_path ? $path : (string) $raw_path, $path, $query, (string) $rest_route ) ) {
+		if ( Settings::get( 'waf_vorlagen' ) && self::vorlage_gilt( null === $raw_path ? $path : (string) $raw_path, $path, $query, $rest_route ) ) {
 			$out['skip_groups'][] = 'xss';
 		}
 		return $out;
@@ -213,7 +213,7 @@ class Firewall {
 	 * @param string $raw_path   Unveränderter Pfad.
 	 * @param string $path       Normalisierter Pfad.
 	 * @param array  $query      Query-Parameter.
-	 * @param string $rest_route rest_route aus GET/POST.
+	 * @param string|null $rest_route rest_route aus GET/POST (null = nicht vorhanden; leer/ungültig = keine Befreiung).
 	 * @return bool
 	 */
 	private static function vorlage_gilt( $raw_path, $path, array $query, $rest_route ) {
@@ -221,7 +221,8 @@ class Firewall {
 			return false;
 		}
 		$path = self::normalize_path( $path );
-		if ( '' !== $rest_route ) {
+		if ( null !== $rest_route ) {
+			$rest_route = (string) $rest_route;
 			$base = rtrim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
 			return ! self::raw_bad( $rest_route ) && ( $base . '/index.php' === $raw_path || $base . '/' === $raw_path || 0 === strpos( $raw_path, $base . '/wp-json/' ) )
 				&& ( 0 === strpos( $rest_route, '/wc/store/' ) || 0 === strpos( $rest_route, '/royals/v1/' ) );
@@ -283,10 +284,10 @@ class Firewall {
 	 */
 	public static function rate_class( $path, array $query = array() ) {
 		$path = self::normalize_path( (string) $path );
-		if ( preg_match( '#/wp-login\.php$#', $path ) ) {
+		if ( preg_match( '#/wp-login\.php(?:/|$)#', $path ) ) {
 			return 'login';
 		}
-		if ( preg_match( '#(?:^|/)wc-ajax(?:/|$)|/admin-ajax\.php$#', $path ) ) {
+		if ( isset( $query['wc-ajax'] ) || preg_match( '#(?:^|/)wc-ajax(?:/|$)|/admin-ajax\.php(?:/|$)#', $path ) ) {
 			return 'ajax';
 		}
 		if ( false !== strpos( $path . '/', '/wp-json/' ) || isset( $query['rest_route'] ) ) {
@@ -327,7 +328,8 @@ class Firewall {
 		if ( 'protect' !== Settings::get( 'waf_mode' ) ) {
 			return null;
 		}
-		if ( 'block' === Settings::get( 'rate_limit_action' ) ) {
+		// Aktion „sperren“ nie wegen fremd ausgelöster Anfragen (Sec-Fetch-Site cross-site/same-site): dort nur drosseln.
+		if ( 'block' === Settings::get( 'rate_limit_action' ) && ! IP::seite_fremd() ) {
 			if ( $count === $limit + 1 ) {
 				Blocklist::add( $ip, 'ratelimit', (int) Settings::get( 'block_duration' ), 'Rate-Limit (' . $class . ')' );
 			}
@@ -400,18 +402,29 @@ class Firewall {
 	}
 
 	/**
-	 * Zahlungs-Webhook-Adresse (/wc-api/… oder / mit ?wc-api=<bekanntes Gateway>)? Gateways: Filter fgs_wc_api_gateways.
+	 * Zahlungs-Webhook-Adresse (/wc-api/<Gateway>/ oder / mit ?wc-api=<Gateway>)? Nur bekannte Gateways (Filter fgs_wc_api_gateways); bei beiden Angaben müssen alle stimmen.
 	 *
 	 * @param string $path  Normalisierter Pfad.
 	 * @param array  $query Query-Parameter.
 	 * @return bool
 	 */
 	public static function is_payment_hook( $path, array $query ) {
-		if ( self::path_prefix_match( $path, '/wc-api/' ) ) {
-			return true;
-		}
 		$gateways = array_map( 'strtolower', (array) apply_filters( 'fgs_wc_api_gateways', array( 'wc_gateway_paypal' ) ) );
-		return '/' === $path && isset( $query['wc-api'] ) && is_string( $query['wc-api'] ) && in_array( strtolower( $query['wc-api'] ), $gateways, true );
+		$werte    = array();
+		if ( isset( $query['wc-api'] ) ) {
+			$werte[] = is_string( $query['wc-api'] ) ? strtolower( $query['wc-api'] ) : '';
+		}
+		if ( self::path_prefix_match( $path, '/wc-api/' ) ) {
+			$werte[] = strtolower( (string) strtok( substr( $path, strlen( '/wc-api/' ) ), '/' ) ); // Segment nach /wc-api/.
+		} elseif ( '/' !== $path || ! $werte ) {
+			return false;
+		}
+		foreach ( $werte as $w ) {
+			if ( '' === $w || ! in_array( $w, $gateways, true ) ) {
+				return false; // Jeder vorhandene Wert muss ein bekanntes Gateway sein.
+			}
+		}
+		return (bool) $werte;
 	}
 
 	/**
@@ -422,10 +435,10 @@ class Firewall {
 	 *
 	 * @param string $raw_path   Pfad der Anfrage ohne Query, unverändert.
 	 * @param int    $user_id    Geprüfte Benutzer-ID, 0 = Gast.
-	 * @param string $rest_route Wert von ?rest_route=, falls vorhanden.
+	 * @param string|null $rest_route Wert von ?rest_route= (null = nicht vorhanden; leer/ungültig = keine Befreiung).
 	 * @return string[]
 	 */
-	public static function staff_skip_groups( $raw_path, $user_id, $rest_route = '' ) {
+	public static function staff_skip_groups( $raw_path, $user_id, $rest_route = null ) {
 		if ( ! $user_id || ! Settings::get( 'waf_admin_bypass' ) || ! self::is_staff( $user_id ) ) {
 			return array();
 		}
@@ -436,8 +449,8 @@ class Firewall {
 		$base   = rtrim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
 		$prefix = function_exists( 'rest_get_url_prefix' ) ? rest_get_url_prefix() : 'wp-json';
 		$rest   = $base . '/' . $prefix . '/wp/v2';
-		$route  = (string) $rest_route;
-		if ( '' !== $route ) {
+		if ( null !== $rest_route ) {
+			$route = (string) $rest_route;
 			// Wie WordPress: rest_route gewinnt vor dem Pfad. Befreit wird nur, wenn die Route selbst /wp/v2/ ist und der Pfad ein REST-Einstieg ist.
 			$entry = $base . '/index.php' === $raw_path || $base . '/' === $raw_path || $raw_path === $rest || 0 === strpos( $raw_path, $rest . '/' );
 			return ( $entry && ! self::raw_bad( $route ) && 0 === strpos( $route, '/wp/v2/' ) ) ? array( 'xss' ) : array();
@@ -968,17 +981,17 @@ class Firewall {
 	}
 
 	/**
-	 * Wert von rest_route aus GET oder POST ('' wenn nicht vorhanden; Nicht-Text gilt als ungültige Route).
+	 * Wert von rest_route aus GET oder POST: null, wenn der Parameter fehlt; sonst ein Text (leer oder ungültig = '').
 	 *
-	 * @return string
+	 * @return string|null
 	 */
 	private function rest_route_param() {
 		foreach ( array( $_GET, $_POST ) as $src ) { // phpcs:ignore WordPress.Security.NonceVerification
 			if ( isset( $src['rest_route'] ) ) {
-				return is_string( $src['rest_route'] ) ? (string) wp_unslash( $src['rest_route'] ) : '/ungültig';
+				return is_string( $src['rest_route'] ) ? (string) wp_unslash( $src['rest_route'] ) : '';
 			}
 		}
-		return '';
+		return null;
 	}
 
 	/**

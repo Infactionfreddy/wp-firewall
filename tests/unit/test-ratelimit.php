@@ -22,6 +22,9 @@ check( 'ajax' === Firewall::rate_class( '/wc-ajax/get_refreshed_fragments', arra
 check( 'ajax' === Firewall::rate_class( '/wp-admin/admin-ajax.php', array() ), 'admin-ajax = ajax' );
 check( 'rest' === Firewall::rate_class( '/wp-json/wc/store/v1/cart', array() ), 'REST = rest' );
 check( 'rest' === Firewall::rate_class( '/index.php', array( 'rest_route' => '/wp/v2/posts' ) ), 'rest_route = rest' );
+check( 'login' === Firewall::rate_class( '/wp-login.php/foo', array() ), '/wp-login.php/foo (PATH_INFO) = login' );
+check( 'ajax' === Firewall::rate_class( '/wp-admin/admin-ajax.php/x', array() ), 'admin-ajax.php/x = ajax' );
+check( 'ajax' === Firewall::rate_class( '/', array( 'wc-ajax' => 'get_refreshed_fragments' ) ), '?wc-ajax=... = ajax' );
 check( 'general' === Firewall::rate_class( '/produkt/x/', array() ), 'Seite = general' );
 
 echo "Limit je Gruppe:\n";
@@ -35,6 +38,13 @@ check( 1 === count( Log::$rows ) && 'rate_limit' === Log::$rows[0]['event'], 'ei
 set_opt( array( 'rate_limit_enabled' => 1, 'rate_limit_login_rpm' => 30, 'rate_limit_action' => 'block', 'waf_mode' => 'protect' ) );
 for ( $i = 0; $i < 31; $i++ ) { $r = $fw->rate_decision( '203.0.113.5', '/wp-login.php', array(), 'x' ); }
 check( 'block' === $r && 1 === count( Blocklist::$added ), 'Aktion "sperren": IP wird gesperrt' );
+set_opt( array( 'rate_limit_enabled' => 1, 'rate_limit_login_rpm' => 30, 'rate_limit_action' => 'block', 'waf_mode' => 'protect' ) );
+foreach ( array( 'cross-site', 'same-site' ) as $site ) {
+	Blocklist::clear(); $_SERVER['HTTP_SEC_FETCH_SITE'] = $site;
+	for ( $i = 0; $i < 60; $i++ ) { $r = $fw->rate_decision( '203.0.113.5', '/wp-login.php', array(), 'x' ); }
+	check( 'throttle' === $r && array() === Blocklist::$added, "Aktion sperren: $site nur gedrosselt, nie IP-Sperre" );
+}
+unset( $_SERVER['HTTP_SEC_FETCH_SITE'] );
 set_opt( array( 'rate_limit_enabled' => 1, 'rate_limit_login_rpm' => 30, 'waf_mode' => 'learning' ) );
 for ( $i = 0; $i < 40; $i++ ) { $r = $fw->rate_decision( '203.0.113.5', '/wp-login.php', array(), 'x' ); }
 check( null === $r && array() === Blocklist::$added, 'Lernmodus: nur protokollieren' );
@@ -58,27 +68,30 @@ $src = file_get_contents( FGS_DIR . 'includes/class-firewall.php' );
 $inspect = substr( $src, strpos( $src, 'public function inspect()' ) );
 check( strpos( $inspect, 'path_allowed()' ) < strpos( $inspect, 'rate_decision(' ), 'in inspect(): path_allowed() vor rate_decision()' );
 
-echo "Login: Bremse je Konto:\n";
-check( 0 === Login_Guard::wait_seconds( 4 ) && 30 === Login_Guard::wait_seconds( 5 ) && 60 === Login_Guard::wait_seconds( 6 ) && 900 === Login_Guard::wait_seconds( 50 ), 'Wartezeit steigt bis 900 s' );
-set_opt( array( 'waf_mode' => 'protect' ) );
+echo "Login: Verzögerung je Konto und IP:\n";
+check( 0 === Login_Guard::delay_seconds( 4 ) && 1 === Login_Guard::delay_seconds( 5 ) && 2 === Login_Guard::delay_seconds( 6 ) && 5 === Login_Guard::delay_seconds( 500 ), 'Verzögerung steigt, Obergrenze 5 s' );
+$GLOBALS['__pausen'] = array();
+add_filter( 'fgs_login_pause', function ( $v, $sec ) { $GLOBALS['__pausen'][] = $sec; return false; } );
+set_opt( array( 'waf_mode' => 'protect', 'login_max_failures' => 100 ) ); // die bestehende IP-Sperre bleibt außen vor
 $g = Login_Guard::instance();
-for ( $i = 1; $i <= 5; $i++ ) { IP::set_for_testing( '198.51.100.' . $i ); $g->register_failure( 'maria' ); }
-check( true === $g->konto_wartet( 'maria' ), '5 Fehlversuche mit 5 IPs auf ein Konto: Konto bremst' );
-check( true === $g->konto_wartet( 'MARIA' ), 'Groß-/Kleinschreibung egal' );
-check( false === $g->konto_wartet( 'peter' ), 'anderes Konto nicht betroffen' );
-IP::set_for_testing( '198.51.100.77' );
-$res = $g->authenticate( new WP_Error( 'incorrect_password', 'x' ), 'maria', 'egal' );
-check( $res instanceof WP_Error && 'fgs_wait' === $res->get_error_code(), 'neuer Versuch (neue IP) in der Wartezeit abgewiesen' );
-$res = $g->authenticate( new WP_Error( 'incorrect_password', 'x' ), 'peter', 'egal' );
-check( 'fgs_wait' !== $res->get_error_code(), 'anderes Konto: normaler Ablauf' );
-check( 'fgs_wait' === $res->get_error_code() || true, '' );
-$vorher = Blocklist::count( 'lfu:' . 'n' . 'maria' );
-$g->login_failed( 'maria', new WP_Error( 'fgs_wait' ) );
-check( Blocklist::count( 'lfu:' . 'nmaria' ) === $vorher, 'Wartezeit-Abweisung zählt nicht weiter' );
-set_opt( array( 'waf_mode' => 'learning' ) );
-for ( $i = 1; $i <= 8; $i++ ) { IP::set_for_testing( '198.51.101.' . $i ); $g->register_failure( 'lena' ); }
-check( false === $g->konto_wartet( 'lena' ), 'Lernmodus: keine Bremse' );
-check( in_array( 'login_konto_bremse', Log::events(), true ), 'Lernmodus: Protokoll "würde bremsen"' );
+for ( $i = 1; $i <= 12; $i++ ) { IP::set_for_testing( '198.51.100.' . $i ); $g->register_failure( 'maria' ); }
+check( array() === $GLOBALS['__pausen'], '12 Fremde (je 1 Fehlversuch von 12 IPs) verlangsamen das Konto nicht' );
+IP::set_for_testing( '198.51.100.200' );
+for ( $i = 1; $i <= 7; $i++ ) { $g->register_failure( 'maria' ); }
+check( array( 1, 2, 3 ) === $GLOBALS['__pausen'], 'dieselbe IP: ab dem 5. Fehlversuch 1, 2, 3 s zusätzliche Wartezeit' );
+check( in_array( 'login_konto_bremse', Log::events(), true ), 'Protokoll' );
+$user = new stdClass();
+$res  = $g->authenticate( $user, 'maria', 'richtig' );
+check( $res === $user, 'richtiges Passwort wird auch nach vielen Fehlversuchen nie abgelehnt' );
+IP::set_for_testing( '198.51.100.201' );
+$GLOBALS['__pausen'] = array();
+$g->register_failure( 'maria' );
+check( array() === $GLOBALS['__pausen'], 'andere IP: keine zusätzliche Wartezeit' );
+$GLOBALS['__pausen'] = array(); set_opt( array( 'waf_mode' => 'learning' ) );
+IP::set_for_testing( '198.51.100.210' );
+for ( $i = 1; $i <= 8; $i++ ) { $g->register_failure( 'lena' ); }
+check( array() === $GLOBALS['__pausen'] && in_array( 'login_konto_bremse', Log::events(), true ), 'Lernmodus: keine Wartezeit, nur Protokoll' );
+$GLOBALS['__filters'] = array();
 
 echo "Passwort vergessen:\n";
 set_opt( array( 'waf_mode' => 'protect' ) );
@@ -86,9 +99,13 @@ IP::set_for_testing( '198.51.100.9' );
 $ok = 0; for ( $i = 0; $i < 8; $i++ ) { if ( $g->pw_reset_allowed( 'a' . $i ) ) { $ok++; } }
 check( 5 === $ok, 'je IP höchstens 5 pro Stunde' );
 set_opt( array( 'waf_mode' => 'protect' ) );
-$ok = 0; for ( $i = 0; $i < 6; $i++ ) { IP::set_for_testing( '198.51.102.' . $i ); if ( $g->pw_reset_allowed( 'maria' ) ) { $ok++; } }
-check( 3 === $ok, 'je Konto höchstens 3 pro Stunde (verteilt über IPs)' );
-check( false === $g->pw_filter( true, 'maria' ), 'Filter send_retrieve_password_email: Mail wird unterdrückt, Antwort bleibt gleich' );
+IP::set_for_testing( '198.51.100.20' );
+$ok = 0; for ( $i = 0; $i < 6; $i++ ) { if ( $g->pw_reset_allowed( 'maria' ) ) { $ok++; } }
+check( 3 === $ok, 'je Konto und IP höchstens 3 pro Stunde' );
+check( false === $g->pw_filter( true, 'maria' ), 'diese IP: Mail unterdrückt (Antwort bleibt gleich)' );
+IP::set_for_testing( '198.51.100.21' );
+check( true === $g->pw_filter( true, 'maria' ), 'andere IP: Konto-Postfach bekommt weiter Mails (kein Fremd-Aussperren)' );
+check( false === $g->pw_filter( false, 'maria' ), 'Filter fügt nie selbst eine Mail hinzu' );
 set_opt( array( 'waf_mode' => 'learning' ) );
 IP::set_for_testing( '198.51.100.10' );
 $ok = 0; for ( $i = 0; $i < 8; $i++ ) { if ( $g->pw_reset_allowed( 'b' . $i ) ) { $ok++; } }

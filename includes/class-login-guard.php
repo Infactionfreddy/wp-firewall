@@ -139,28 +139,20 @@ class Login_Guard {
 	}
 
 	/**
-	 * Wartezeit in Sekunden nach der n-ten Fehlanmeldung auf ein Konto: ab 5 Versuchen 30 s, dann verdoppelt, höchstens 15 Minuten. Das Konto wird nie gesperrt.
+	 * Zusätzliche Wartezeit (Sekunden) nach einem weiteren Fehlversuch: ab dem 5. Fehlversuch desselben Kontos von derselben IP
+	 * 1 s, dann je Versuch eine Sekunde mehr, höchstens 5 s. Das Konto wird nie gesperrt und ein richtiges Passwort nie abgelehnt.
 	 *
-	 * @param int $fails Fehlversuche im Zeitfenster.
+	 * @param int $fails Fehlversuche (Konto und IP) im Zeitfenster.
 	 * @return int
 	 */
-	public static function wait_seconds( $fails ) {
+	public static function delay_seconds( $fails ) {
 		$fails = (int) $fails;
-		return $fails < 5 ? 0 : (int) min( 900, 30 * pow( 2, min( 10, $fails - 5 ) ) );
+		return $fails < 5 ? 0 : min( 5, $fails - 4 );
 	}
 
 	/**
-	 * Wartet das Konto gerade (Bremse aktiv)?
-	 *
-	 * @param string $username Benutzername oder E-Mail.
-	 * @return bool
-	 */
-	public function konto_wartet( $username ) {
-		return '' !== trim( (string) $username ) && Blocklist::count( 'lfwait:' . self::konto_key( $username ) ) > 0;
-	}
-
-	/**
-	 * Fehlversuch je Konto zählen (über alle IPs); im Schutzmodus mit steigender Wartezeit bremsen, im Lernmodus nur protokollieren.
+	 * Fehlversuch je Konto UND IP zählen (Fremde können ein Konto so nicht verlangsamen). Im Schutzmodus wird nur die Antwort auf den
+	 * Fehlversuch dieser IP verzögert; im Lernmodus nur protokolliert.
 	 *
 	 * @param string $username Benutzername oder E-Mail.
 	 */
@@ -168,22 +160,26 @@ class Login_Guard {
 		if ( '' === trim( (string) $username ) ) {
 			return;
 		}
-		$key  = self::konto_key( $username );
-		$n    = Blocklist::increment( 'lfu:' . $key, (int) Settings::get( 'login_window' ) );
-		$wait = self::wait_seconds( $n );
-		if ( $wait < 1 || $this->konto_wartet( $username ) ) {
+		$n     = Blocklist::increment( 'lfu:' . self::konto_key( $username ) . ':' . IP::get(), (int) Settings::get( 'login_window' ) );
+		$delay = self::delay_seconds( $n );
+		if ( $delay < 1 ) {
 			return;
 		}
 		if ( 'protect' === Settings::get( 'waf_mode' ) ) {
-			Blocklist::increment( 'lfwait:' . $key, $wait );
-			Log::add( 'login_konto_bremse', sprintf( '%d Fehlversuche auf ein Konto: Wartezeit %d s', $n, $wait ), array( 'severity' => Log::WARNING, 'user_id' => 0, 'username' => $username ) );
+			if ( 5 === $n ) {
+				Log::add( 'login_konto_bremse', sprintf( '%d Fehlversuche auf ein Konto von derselben IP: Antworten werden verzögert', $n ), array( 'severity' => Log::WARNING, 'user_id' => 0, 'username' => $username ) );
+			}
+			if ( apply_filters( 'fgs_login_pause', true, $delay ) ) {
+				sleep( $delay );
+			}
 		} elseif ( 5 === $n ) {
-			Log::add( 'login_konto_bremse', sprintf( '%d Fehlversuche auf ein Konto: würde bremsen (Lernmodus)', $n ), array( 'severity' => Log::INFO, 'user_id' => 0, 'username' => $username ) );
+			Log::add( 'login_konto_bremse', sprintf( '%d Fehlversuche auf ein Konto von derselben IP: würde verzögern (Lernmodus)', $n ), array( 'severity' => Log::INFO, 'user_id' => 0, 'username' => $username ) );
 		}
 	}
 
 	/**
-	 * Passwort-vergessen-Grenze je IP (5/Stunde) und je Konto (3/Stunde). Im Lernmodus nur protokollieren.
+	 * Passwort-vergessen-Grenze je IP (5/Stunde) und je Konto UND IP (3/Stunde): gedrosselt wird nur die anfragende IP, das Postfach des Kontos
+	 * bekommt weiter Mails auf Anfragen anderer IPs. Im Lernmodus nur protokollieren.
 	 *
 	 * @param string $user_login Benutzername oder E-Mail.
 	 * @return bool Darf die Mail gesendet werden?
@@ -194,12 +190,12 @@ class Login_Guard {
 			return true;
 		}
 		$a = Blocklist::increment( 'pw:ip:' . $ip, HOUR_IN_SECONDS );
-		$b = Blocklist::increment( 'pw:konto:' . self::konto_key( $user_login ), HOUR_IN_SECONDS );
+		$b = Blocklist::increment( 'pw:konto:' . self::konto_key( $user_login ) . ':' . $ip, HOUR_IN_SECONDS );
 		if ( $a <= 5 && $b <= 3 ) {
 			return true;
 		}
 		if ( 6 === $a || 4 === $b ) {
-			Log::add( 'pw_limit', 6 === $a ? 'Passwort vergessen: Grenze je IP erreicht' : 'Passwort vergessen: Grenze je Konto erreicht', array( 'severity' => Log::WARNING, 'user_id' => 0 ) );
+			Log::add( 'pw_limit', 6 === $a ? 'Passwort vergessen: Grenze je IP erreicht' : 'Passwort vergessen: Grenze je Konto und IP erreicht', array( 'severity' => Log::WARNING, 'user_id' => 0 ) );
 		}
 		return 'protect' !== Settings::get( 'waf_mode' );
 	}
@@ -256,11 +252,6 @@ class Login_Guard {
 			return new \WP_Error( 'fgs_fremd', $this->generic_message() );
 		}
 
-		// Konto bremst (viele Fehlversuche über alle IPs): Anmeldung auch mit richtigem Passwort abweisen, gleiche Meldung wie bei falschem Passwort.
-		if ( '' !== (string) $username && 'protect' === Settings::get( 'waf_mode' ) && ! IP::is_allowlisted() && $this->konto_wartet( $username ) ) {
-			return new \WP_Error( 'fgs_wait', $this->generic_message() );
-		}
-
 		if ( $this->is_locked() ) {
 			$minutes = max( 1, (int) ceil( (int) Settings::get( 'login_lockout' ) / 60 ) );
 			return new \WP_Error( 'fgs_locked', sprintf( '<strong>Fehler:</strong> Zu viele fehlgeschlagene Anmeldeversuche. Bitte versuchen Sie es in bis zu %d Minuten erneut.', $minutes ) );
@@ -303,7 +294,7 @@ class Login_Guard {
 	 * @param \WP_Error|null $error    Fehler.
 	 */
 	public function login_failed( $username, $error = null ) {
-		if ( $error instanceof \WP_Error && in_array( $error->get_error_code(), array( 'fgs_locked', 'fgs_fremd', 'fgs_wait' ), true ) ) {
+		if ( $error instanceof \WP_Error && in_array( $error->get_error_code(), array( 'fgs_locked', 'fgs_fremd' ), true ) ) {
 			return;
 		}
 		// Passkey-Konto mit richtigem Passwort: eigenes Ereignis (steht schon im Protokoll), zählt aber weiter für die IP-Sperre.
@@ -326,7 +317,7 @@ class Login_Guard {
 			return; // Wird nach 2FA protokolliert.
 		}
 		Blocklist::reset( 'lf:' . IP::get() );
-		Blocklist::reset( 'lfu:' . self::konto_key( $login ) );
+		Blocklist::reset( 'lfu:' . self::konto_key( $login ) . ':' . IP::get() );
 		Log::add( 'login_success', 'Angemeldet', array( 'user_id' => $user->ID, 'username' => $login ) );
 	}
 
