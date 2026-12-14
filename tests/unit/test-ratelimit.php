@@ -137,4 +137,18 @@ set_opt( array( 'waf_mode' => 'learning' ) );
 IP::set_for_testing( '198.51.100.10' );
 $ok = 0; for ( $i = 0; $i < 8; $i++ ) { if ( $g->pw_reset_allowed( 'b' . $i ) ) { $ok++; } }
 check( 8 === $ok && in_array( 'pw_limit', Log::events(), true ), 'Lernmodus: nur protokollieren' );
+
+echo "Setup-Fehler umgehen die Regel-Engine nicht:\n";
+class WebFw extends TestFw { protected function is_cli() { return false; } }
+define( 'LOGGED_IN_COOKIE', 'wordpress_logged_in_x' );
+function wp_validate_auth_cookie() { throw new TypeError( 'kaputt' ); }
+set_opt( array( 'waf_mode' => 'protect' ) );
+$_SERVER['REQUEST_URI'] = '/?s=x'; $_SERVER['REQUEST_METHOD'] = 'GET'; $_SERVER['REMOTE_ADDR'] = '203.0.113.77'; IP::set_for_testing( '203.0.113.77' );
+$_GET = array( 's' => "1' UNION SELECT user_pass FROM wp_users-- -" );
+foreach ( array( 'Array-Cookie' => array( 'x' ), 'Cookie löst Setup-Fehler aus' => 'boom' ) as $name => $val ) {
+	$_COOKIE = array( LOGGED_IN_COOKIE => $val );
+	$f = ( new ReflectionClass( 'WebFw' ) )->newInstanceWithoutConstructor();
+	$st = 0; try { $f->inspect(); } catch ( \Exception $e ) { $st = $e->status; }
+	check( 403 === $st, $name . ' + SQLi-Nutzlast: 403' );
+}
 done();

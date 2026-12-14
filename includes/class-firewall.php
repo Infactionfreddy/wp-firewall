@@ -169,8 +169,12 @@ class Firewall {
 				$st['ctx']          = $ctx;
 			}
 		);
-		if ( ! $ok || $st['stop'] ) {
+		if ( $st['stop'] ) {
 			return;
+		}
+		if ( ! $ok ) {
+			// Setup-Fehler: Regel-Engine trotzdem mit Standard-Kontext (Gast, keine Befreiung) – kein Umgehen der Prüfung.
+			$st = array( 'stop' => false, 'rate' => false, 'ctx' => array(), 'ip' => '' !== $st['ip'] ? $st['ip'] : '0.0.0.0', 'user' => 0 );
 		}
 		if ( $st['rate'] ) {
 			$this->deny( 429, 'Zu viele Anfragen. Bitte warten Sie einen Moment.', 60, 'rate_limit' );
@@ -1131,8 +1135,8 @@ class Firewall {
 		if ( ! function_exists( 'wp_validate_auth_cookie' ) || ! defined( 'LOGGED_IN_COOKIE' ) ) {
 			return 0;
 		}
-		if ( empty( $_COOKIE[ LOGGED_IN_COOKIE ] ) ) {
-			return 0;
+		if ( empty( $_COOKIE[ LOGGED_IN_COOKIE ] ) || ! is_string( $_COOKIE[ LOGGED_IN_COOKIE ] ) ) {
+			return 0; // Arrays o. Ä. gelten als nicht angemeldet.
 		}
 		$id = wp_validate_auth_cookie( '', 'logged_in' );
 		return $id ? (int) $id : 0;
@@ -1143,7 +1147,7 @@ class Firewall {
 	 *
 	 * @return bool
 	 */
-	private function is_cli() {
+	protected function is_cli() {
 		return 'cli' === PHP_SAPI || ( defined( 'WP_CLI' ) && WP_CLI );
 	}
 
