@@ -814,8 +814,8 @@ class Admin {
 		echo '<form method="post" action="' . $post . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		wp_nonce_field( 'fgs_block_add' );
 		echo '<input type="hidden" name="action" value="fgs_block_add"><p><input type="text" name="ip" class="regular-text code" placeholder="203.0.113.10 oder 203.0.113.0/24" aria-label="IP-Adresse oder Netz" required></p>';
-		echo '<p><select name="duration"><option value="3600">1 Stunde</option><option value="86400">1 Tag</option><option value="604800">7 Tage</option><option value="2592000">30 Tage</option><option value="0">Dauerhaft</option></select> ';
-		echo '<input type="text" name="note" class="regular-text" placeholder="Notiz (optional)"></p>';
+		echo '<p><select name="duration" aria-label="Sperrdauer"><option value="3600">1 Stunde</option><option value="86400">1 Tag</option><option value="604800">7 Tage</option><option value="2592000">30 Tage</option><option value="0">Dauerhaft</option></select> ';
+		echo '<input type="text" name="note" class="regular-text" placeholder="Notiz (optional)" aria-label="Notiz (optional)"></p>';
 		submit_button( 'Sperren', 'primary', 'submit', false );
 		echo '</form></div>';
 

@@ -19,4 +19,7 @@ echo "Handy:\n";
 check( 1 === preg_match( '/@media \(max-width:480px\)/', $opt ) && 1 === preg_match( '/@media \(max-width: 480px\)/', $adm ), 'zusätzlicher Haltepunkt 480 px' );
 check( 1 === preg_match( '/min-height:44px/', $opt ) && 1 === preg_match( '/min-height: 44px/', $adm ), 'Touch-Ziele 44 px' );
 check( false !== strpos( $opt, ':focus-visible' ), 'sichtbarer Fokus für Diagrammziele' );
+check( false !== strpos( $php, 'name="duration" aria-label="Sperrdauer"' ) && false !== strpos( $php, 'aria-label="Notiz (optional)"' ), 'Sperrliste: Dauer und Notiz beschriftet' );
+check( 1 === preg_match( '/\.fgso-lk\{min-height:44px/', $opt ), 'Tabellen-Knopf 44 px auf Handy' );
+check( 1 === preg_match( '/\.fgs-panel input\.regular-text[^}]*max-width: 100%/', $adm ), 'Sperrliste: Felder laufen nicht über (480 px)' );
 done();

@@ -43,4 +43,4 @@ a.fgso-zl{padding:6px 14px;color:#50575e;text-decoration:none}a.fgso-zl[aria-pre
 /* Bedienbarkeit: Tooltip-Ziele per Tastatur sichtbar, Touch-Ziele 44 px, Handy 480 px. */
 .fgso .hit:focus-visible,.fgso [data-tip]:focus-visible{outline:2px solid #2271b1;outline-offset:-2px}
 @media (max-width:782px){.fgso-zeitraum button,.fgso .button,.fgso-sub button{min-height:44px;min-width:44px}.fgso-t a{display:inline-block;padding:12px 4px}}
-@media (max-width:480px){.fgso-kacheln{grid-template-columns:1fr}.fgso-kopf{flex-wrap:wrap;gap:8px}.fgso-zeitraum{display:flex;width:100%}.fgso-zeitraum button{flex:1}.fgso-tw{overflow-x:auto}.fgso-t{font-size:13px}}
+@media (max-width:480px){.fgso-kacheln{grid-template-columns:1fr}.fgso-kopf{flex-wrap:wrap;gap:8px}.fgso-zeitraum{display:flex;width:100%}.fgso-zeitraum button{flex:1}.fgso-tw{overflow-x:auto}.fgso-t{font-size:13px}.fgso-lk{min-height:44px;padding:12px 8px}}
