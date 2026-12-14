@@ -78,20 +78,41 @@ for ( $i = 0; $i < 6; $i++ ) { check( 'block' === $fw->hit_outcome( $hit, '203.0
 check( array() === Blocklist::$added, 'sechs Treffer eines Mitarbeiter-Kontos sperren die IP nicht' );
 check( 0 === Blocklist::count( 'waf:203.0.113.9' ) && 0 === Blocklist::count( 'waf:user:8' ), 'kein Zähler für Mitarbeiter-Konten' );
 check( in_array( 'waf_block', Log::events(), true ) && 8 === Log::$rows[0]['args']['user_id'] && false !== strpos( Log::$rows[0]['message'], 'Konto 8' ), 'Protokoll: "Konto 8 löst Regel ... aus"' );
-echo "Nicht-Mitarbeiter-Konto (Opfer-Cookie):\n";
-Blocklist::clear(); Log::$rows = array();
-foreach ( array( null, 'cross-site', 'same-site' ) as $site ) {
+echo "Nicht-Mitarbeiter-Konto:\n";
+Blocklist::clear(); Log::$rows = array(); $GLOBALS['__transients'] = array();
+foreach ( array( null, 'same-origin', 'none', 'cross-site', 'same-site' ) as $site ) {
+	Blocklist::clear();
 	unset( $_SERVER['HTTP_SEC_FETCH_SITE'] ); if ( $site ) { $_SERVER['HTTP_SEC_FETCH_SITE'] = $site; }
-	for ( $i = 0; $i < 30; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); $fw->hit_outcome( $scan, '203.0.113.9', 5 ); }
-	check( array() === Blocklist::$added, ( $site ?: 'ohne Header' ) . ': Konto-Treffer sperren nie die IP (auch Scanner nicht)' );
-	check( 0 === Blocklist::count( 'waf:203.0.113.9' ) && 0 === Blocklist::count( 'wafx:203.0.113.9' ) && 0 === Blocklist::count( 'waf:user:5' ), ( $site ?: 'ohne Header' ) . ': kein IP- und kein Konto-Zähler (fremd auslösbar)' );
+	for ( $i = 0; $i < 30; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
+	check( array() === Blocklist::$added && 0 === Blocklist::count( 'waf:203.0.113.9' ) && 0 === Blocklist::count( 'wafx:203.0.113.9' ), ( $site ?: 'ohne Header' ) . ': 30 Konto-Treffer speisen nie die IP-Sperre' );
 }
-$_SERVER['HTTP_SEC_FETCH_SITE'] = 'same-origin';
-for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
-check( 5 === Blocklist::count( 'waf:user:5' ), 'same-origin: je Konto gezählt' );
-check( in_array( 'konto_auffaellig', Log::events(), true ), 'Schwelle: nur Meldung im Protokoll' );
-check( array() === Blocklist::$added && 0 === Blocklist::count( 'waf:203.0.113.9' ), 'auch dann keine IP-Sperre' );
-check( ! empty( $GLOBALS['__transients']['fgs_konto_auffaellig'] ), 'Admin-Hinweis vorgemerkt' );
+echo "Zähler je Konto:\n";
+foreach ( array( null, 'same-origin', 'none' ) as $site ) {
+	Blocklist::clear(); Log::$rows = array(); $GLOBALS['__transients'] = array();
+	unset( $_SERVER['HTTP_SEC_FETCH_SITE'] ); if ( $site ) { $_SERVER['HTTP_SEC_FETCH_SITE'] = $site; }
+	for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
+	check( 5 === Blocklist::count( 'waf:user:5' ) && 0 === Blocklist::count( 'wafx:user:5' ), ( $site ?: 'ohne Header (zählt normal)' ) . ': Zähler waf:user:5' );
+	check( in_array( 'konto_auffaellig', Log::events(), true ) && ! empty( $GLOBALS['__transients']['fgs_konto_auffaellig'] ), ( $site ?: 'ohne Header' ) . ': Schwelle 5: Ereignis + Admin-Hinweis' );
+}
+foreach ( array( 'cross-site', 'same-site' ) as $site ) {
+	Blocklist::clear(); Log::$rows = array(); $GLOBALS['__transients'] = array();
+	$_SERVER['HTTP_SEC_FETCH_SITE'] = $site;
+	for ( $i = 0; $i < 24; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 5 ); }
+	check( 24 === Blocklist::count( 'wafx:user:5' ) && 0 === Blocklist::count( 'waf:user:5' ) && ! in_array( 'konto_auffaellig', Log::events(), true ), $site . ': getrennter Zähler wafx:user:5, unter 5-facher Schwelle nichts' );
+	$fw->hit_outcome( $hit, '203.0.113.9', 5 );
+	check( in_array( 'konto_auffaellig', Log::events(), true ), $site . ': bei 25 (5-fach) Ereignis' );
+}
+echo "Gedrosseltes Protokoll je Konto:\n";
+Blocklist::clear(); Log::$rows = array();
+unset( $_SERVER['HTTP_SEC_FETCH_SITE'] );
+for ( $i = 0; $i < 100; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 8 ); }
+check( 1 === count( Log::$rows ) && 100 === Blocklist::count( 'wb:user:8:XSS-004' ), '100 Treffer eines Kontos: eine Zeile, Zähler wb:user:8:XSS-004' );
+Blocklist::clear(); Log::$rows = array();
+$fw->hit_outcome( $scan, '203.0.113.9', 5 );
+check( 1 === count( Blocklist::$added ), 'Scanner-Treffer eines Nicht-Mitarbeiters sperrt die IP sofort' );
+Blocklist::clear();
+$fw->hit_outcome( $scan, '203.0.113.9', 8 );
+check( array() === Blocklist::$added, 'Scanner-Treffer eines Mitarbeiters: keine IP-Sperre' );
 unset( $_SERVER['HTTP_SEC_FETCH_SITE'] );
 Blocklist::clear();
 for ( $i = 0; $i < 5; $i++ ) { $fw->hit_outcome( $hit, '203.0.113.9', 0 ); }

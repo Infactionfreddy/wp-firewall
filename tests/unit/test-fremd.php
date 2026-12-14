@@ -48,10 +48,22 @@ foreach ( array( 'cross-site', 'Cross-Site' ) as $h ) {
 }
 neu( 'cross-site' ); waf( $fw, $scan );
 check( gesperrt(), 'cross-site: Scanner-Treffer sperrt sofort (Header-Fälschung hilft nicht)' );
-neu( 'cross-site' );
-for ( $i = 0; $i < 100; $i++ ) { waf( $fw, $hit ); }
-check( ! gesperrt() && 0 === ( $GLOBALS['__bl']['count']['wafx:203.0.113.7'] ?? 0 ), 'cross-site: 100 normale Treffer sperren nie, kein Zähler' );
-foreach ( array( null, 'same-origin', 'none', 'same-site' ) as $h ) {
+foreach ( array( 'cross-site', 'same-site' ) as $h ) {
+	neu( $h );
+	for ( $i = 0; $i < 24; $i++ ) { waf( $fw, $hit ); }
+	check( ! gesperrt() && 24 === ( $GLOBALS['__bl']['count']['wafx:203.0.113.7'] ?? 0 ), "$h: 24 Treffer in Adresse: getrennter Zähler, noch keine Sperre" );
+	waf( $fw, $hit );
+	check( gesperrt(), "$h: 25 Treffer (5-fache Schwelle): Sperre, Header ist kein Freibrief" );
+	neu( $h );
+	$body = array_merge( $hit, array( 'target' => 'body' ) );
+	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $body ); }
+	check( gesperrt(), "$h: Nutzlast im Body zählt normal (5 Treffer sperren)" );
+	neu( $h );
+	$ua = array_merge( $hit, array( 'target' => 'ua' ) );
+	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $ua ); }
+	check( gesperrt(), "$h: Nutzlast im Header zählt normal" );
+}
+foreach ( array( null, 'same-origin', 'none' ) as $h ) {
 	neu( $h );
 	for ( $i = 0; $i < 5; $i++ ) { waf( $fw, $hit ); }
 	check( gesperrt(), ( $h ?? 'ohne Header' ) . ': nach 5 Treffern gesperrt (wie bisher)' );

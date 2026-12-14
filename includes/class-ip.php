@@ -86,6 +86,16 @@ class IP {
 	}
 
 	/**
+	 * Hat der Browser die Anfrage von einer anderen Seite oder Subdomain gesendet (cross-site oder same-site)?
+	 * Der Header ist für Werkzeuge frei wählbar: darum nur für getrennte Zähler mit höherer Schwelle, nie als Freibrief.
+	 *
+	 * @return bool
+	 */
+	public static function seite_fremd() {
+		return in_array( strtolower( isset( $_SERVER['HTTP_SEC_FETCH_SITE'] ) ? (string) $_SERVER['HTTP_SEC_FETCH_SITE'] : '' ), array( 'cross-site', 'same-site' ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+	}
+
+	/**
 	 * Nur für Tests / CLI.
 	 *
 	 * @param string|null $ip IP.

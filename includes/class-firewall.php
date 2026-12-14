@@ -145,13 +145,15 @@ class Firewall {
 	 * @param string $ip    IP.
 	 * @param array  $data  Protokolldaten.
 	 * @param bool   $fremd Von fremder Seite ausgelöst.
+	 * @param int    $user_id Konto (0 = Gast).
 	 */
-	private function log_block( array $hit, $ip, array $data, $fremd ) {
-		$text = sprintf( 'Regel %s: %s', $hit['id'], $hit['desc'] ) . ( $fremd ? ' (fremd ausgelöst, eigener Zähler)' : '' );
-		$n    = Blocklist::increment( 'wb:' . $ip . ':' . $hit['id'], 60 );
-		$tkey = 'fgs_wb_' . substr( hash( 'sha256', $ip . '|' . $hit['id'] ), 0, 16 );
+	private function log_block( array $hit, $ip, array $data, $fremd, $user_id = 0 ) {
+		$wer  = $user_id ? 'user:' . (int) $user_id : $ip;
+		$text = $user_id ? sprintf( 'Konto %d löst Regel %s aus: %s', $user_id, $hit['id'], $hit['desc'] ) : sprintf( 'Regel %s: %s', $hit['id'], $hit['desc'] ) . ( $fremd ? ' (fremd ausgelöst)' : '' );
+		$n    = Blocklist::increment( 'wb:' . $wer . ':' . $hit['id'], 60 );
+		$tkey = 'fgs_wb_' . substr( hash( 'sha256', $wer . '|' . $hit['id'] ), 0, 16 );
 		if ( 1 === $n ) {
-			$id = Log::add( 'waf_block', $text, array( 'severity' => Log::WARNING, 'user_id' => 0, 'data' => $data ) );
+			$id = Log::add( 'waf_block', $text, array( 'severity' => Log::WARNING, 'user_id' => (int) $user_id, 'data' => $data ) );
 			set_transient( $tkey, (int) $id, 120 );
 		} elseif ( in_array( $n, array( 10, 100, 1000, 10000 ), true ) ) {
 			$id = (int) get_transient( $tkey );
@@ -333,7 +335,7 @@ class Firewall {
 	 * Protokollieren und zählen; liefert, was mit der Anfrage geschehen soll.
 	 *
 	 * Angemeldete Konten zählen nie gegen die IP (sonst sperrt ein Mitarbeiter das ganze Büro aus, oder eine Fremdseite per CSRF die IP eines Opfers).
-	 * Übrige (Nicht-Mitarbeiter-)Konten werden je Konto gezählt, bei der Schwelle nur gemeldet (Protokoll, Hinweis), nie automatisch abgemeldet.
+	 * Übrige Konten: Zähler je Konto (cross-site/same-site getrennt, fünffache Schwelle); bei der Schwelle werden ihre Sitzungen beendet und ein Hinweis gesetzt.
 	 *
 	 * @param array  $hit     Treffer.
 	 * @param string $ip      IP.
@@ -359,31 +361,42 @@ class Firewall {
 			return 'learn';
 		}
 
-		// Angemeldete Konten wirken nie auf IP-Zähler oder IP-Sperre: ein Angreifer könnte sonst per Fremdseite Treffer mit dem Cookie
-		// eines Opfers auslösen und dessen IP sperren lassen. Mitarbeiter: nur Protokoll (oben); übrige Konten: je Konto zählen, nur melden.
+		// Angemeldete Konten speisen nie die IP-Sperre (eine Fremdseite könnte sonst Treffer mit dem Cookie eines Opfers auslösen).
+		// Mitarbeiter: nur blocken und protokollieren. Übrige Konten: Zähler je Konto, bei der Schwelle Sitzungen beenden; Scanner-Treffer sperren die IP sofort.
 		if ( $user_id ) {
-			$site = strtolower( isset( $_SERVER['HTTP_SEC_FETCH_SITE'] ) ? (string) $_SERVER['HTTP_SEC_FETCH_SITE'] : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-			Log::add( 'waf_block', sprintf( 'Konto %d löst Regel %s aus: %s', $user_id, $hit['id'], $hit['desc'] ), array( 'severity' => Log::WARNING, 'user_id' => $user_id, 'data' => $data ) );
-			// Nur Anfragen, die der Browser von der eigenen Seite (oder direkt) sendet; fehlend, same-site oder cross-site zählt nicht (fremd auslösbar).
-			if ( in_array( $site, array( 'same-origin', 'none' ), true ) && Settings::get( 'waf_autoblock' ) && Blocklist::increment( 'waf:user:' . $user_id, (int) Settings::get( 'waf_autoblock_window' ) ) === (int) Settings::get( 'waf_autoblock_hits' ) ) {
-				Log::add( 'konto_auffaellig', sprintf( 'Konto %d löst wiederholt Firewall-Regeln aus (bitte prüfen)', $user_id ), array( 'severity' => Log::CRITICAL, 'user_id' => $user_id ) );
+			$fremd = IP::seite_fremd();
+			$this->log_block( $hit, $ip, $data, $fremd, $user_id );
+			if ( self::is_staff( $user_id ) || ! Settings::get( 'waf_autoblock' ) ) {
+				return 'block';
+			}
+			$window = (int) Settings::get( 'waf_autoblock_window' );
+			$limit  = (int) Settings::get( 'waf_autoblock_hits' );
+			if ( 'scanner' === $hit['group'] ) {
+				Blocklist::add( $ip, 'waf', (int) Settings::get( 'block_duration' ), 'Automatisch: Angriffswerkzeug' );
+			} elseif ( ( $fremd ? Blocklist::increment( 'wafx:user:' . $user_id, $window ) : Blocklist::increment( 'waf:user:' . $user_id, $window ) ) === $limit * ( $fremd ? 5 : 1 ) ) {
+				// Fehlender Header zählt normal; cross-site/same-site getrennt mit fünffacher Schwelle.
+				Log::add( 'konto_auffaellig', sprintf( 'Konto %d löst wiederholt Firewall-Regeln aus: Sitzungen beendet', $user_id ), array( 'severity' => Log::CRITICAL, 'user_id' => $user_id ) );
+				if ( class_exists( '\\WP_Session_Tokens' ) ) {
+					\WP_Session_Tokens::get_instance( $user_id )->destroy_all();
+				}
 				set_transient( 'fgs_konto_auffaellig', array( 'id' => $user_id, 'zeit' => time() ), DAY_IN_SECONDS );
 				do_action( 'fgs_waf_account_flagged', $user_id, $hit );
 			}
 			return 'block';
 		}
 
-		$fremd = IP::fremd_ausgeloest();
+		// Nur Treffer in Adresse/Pfad kann eine fremde Seite per Bild-Tag auslösen: dort (cross-site/same-site) getrennter Zähler mit fünffacher Schwelle.
+		// Nutzlast in Headern, Cookies oder im Body (POST/JSON) zählt immer normal, ebenso Scanner-Treffer (sperren sofort). Der Header ist fälschbar,
+		// deshalb nie ein Freibrief: wer ihn setzt, wird nur langsamer gesperrt.
+		$fremd = IP::seite_fremd() && in_array( $hit['target'], array( 'query', 'path' ), true );
 		$this->log_block( $hit, $ip, $data, $fremd );
 
-		// Von fremden Seiten ausgelöste Browser-Anfragen (Sec-Fetch-Site: cross-site) werden blockiert und protokolliert, speisen aber nie die IP-Sperre
-		// (Review #222: sonst sperrt eine fremde Seite per Bild-Tag Team und Kunden aus). Scanner-Treffer (User-Agent, nicht per Bild-Tag auslösbar)
-		// sperren sofort, auch mit gefälschtem Header; so bringt das Fälschen von Sec-Fetch-Site Werkzeugen nichts außer einer ungezählten 403.
 		if ( Settings::get( 'waf_autoblock' ) ) {
-			$scanner = 'scanner' === $hit['group'];
-			$hits    = ( $fremd && ! $scanner ) ? 0 : Blocklist::increment( 'waf:' . $ip, (int) Settings::get( 'waf_autoblock_window' ) );
-			$limit   = $scanner ? 1 : (int) Settings::get( 'waf_autoblock_hits' );
-			if ( $hits > 0 && $hits >= $limit ) {
+			$scanner   = 'scanner' === $hit['group'];
+			$use_fremd = $fremd && ! $scanner;
+			$hits      = Blocklist::increment( ( $use_fremd ? 'wafx:' : 'waf:' ) . $ip, (int) Settings::get( 'waf_autoblock_window' ) );
+			$limit     = $scanner ? 1 : (int) Settings::get( 'waf_autoblock_hits' ) * ( $use_fremd ? 5 : 1 );
+			if ( $hits >= $limit ) {
 				Blocklist::add( $ip, 'waf', (int) Settings::get( 'block_duration' ), 'Automatisch: wiederholte Firewall-Treffer' );
 			}
 		}
