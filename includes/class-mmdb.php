@@ -297,7 +297,7 @@ class Mmdb {
 			case 14: // boolean.
 				return array( (bool) $size, $pos );
 			default:
-				throw new \RuntimeException( 'MMDB-Typ ' . $type . ' nicht unterstützt' );
+				throw new \RuntimeException( 'MMDB-Typ ' . $type . ' nicht unterstützt' ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- interne Meldung, wird nicht ausgegeben
 		}
 	}
 }

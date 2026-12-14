@@ -64,9 +64,9 @@ class Widget {
 		$glyph = array( 'ok' => '✔', 'warn' => '⚠', 'bad' => '✖' );
 		global $wpdb;
 		$t = $wpdb->prefix . 'fgs_log';
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
 		$letzte = get_transient( 'fgs_widget_letzte' );
 		if ( ! is_array( $letzte ) ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- Tabellenname aus $wpdb->prefix
 			$letzte = (array) $wpdb->get_results( $wpdb->prepare( "SELECT created, event, severity FROM {$t} WHERE severity >= %d ORDER BY id DESC LIMIT 4", Log::WARNING ) );
 			set_transient( 'fgs_widget_letzte', $letzte, 30 );
 		}

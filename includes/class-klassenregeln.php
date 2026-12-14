@@ -160,7 +160,7 @@ class Klassenregeln {
 		if ( self::deaktiviert() || 'off' === Settings::get( 'klassen_mode' ) || ! is_admin() ) {
 			return;
 		}
-		$rule = self::pruefe_backend( $this->aktuelle_caps(), isset( $_SERVER['SCRIPT_FILENAME'] ) ? wp_unslash( $_SERVER['SCRIPT_FILENAME'] ) : '' );
+		$rule = self::pruefe_backend( $this->aktuelle_caps(), isset( $_SERVER['SCRIPT_FILENAME'] ) ? wp_unslash( $_SERVER['SCRIPT_FILENAME'] ) : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nur Pfadvergleich, keine Ausgabe
 		if ( null !== $rule ) {
 			$this->handle_regel( $rule );
 		}

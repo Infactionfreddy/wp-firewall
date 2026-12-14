@@ -354,10 +354,10 @@ class Log {
 			return array();
 		}
 		$table = $wpdb->prefix . 'fgs_log';
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
 		// Seitenweise (200 je Aufruf); beim Löschen werden schon gelöschte Zeilen nicht erneut gewählt, die Seite bleibt also immer die erste.
 		$extra = $erase ? " AND message <> '[gelöscht]'" : '';
 		$off   = $erase ? 0 : max( 0, (int) $page - 1 ) * self::PRIVACY_PAGE;
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery -- WHERE aus privacy_where() mit Platzhaltern, Rest sind Konstanten/(int)
 		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, created, event, message, username, ip FROM {$table} WHERE " . $q[0] . $extra . ' ORDER BY id ASC LIMIT ' . self::PRIVACY_PAGE . ' OFFSET ' . $off, $q[1] ), ARRAY_A );
 	}
 

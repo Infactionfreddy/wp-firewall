@@ -25,7 +25,7 @@ class Herkunft {
 		global $wpdb;
 		$t     = $wpdb->prefix . 'fgs_log';
 		$since = time() - $hours * HOUR_IN_SECONDS;
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
 		$an   = (array) $wpdb->get_results( $wpdb->prepare( "SELECT land n, COUNT(*) c FROM {$t} WHERE created >= %d AND land <> '' AND event IN (" . self::ANGRIFFE . ') GROUP BY land ORDER BY c DESC LIMIT 12', $since ), ARRAY_A );
 		$fa   = (array) $wpdb->get_results( $wpdb->prepare( "SELECT land n, COUNT(*) c FROM {$t} WHERE created >= %d AND land <> '' AND event IN ('login_failed','login_blocked_user') GROUP BY land ORDER BY c DESC LIMIT 12", $since ), ARRAY_A );
 		$ges  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE created >= %d AND land <> ''", $since ) );

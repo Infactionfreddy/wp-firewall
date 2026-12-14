@@ -117,17 +117,18 @@ class Anmeldeschutz {
 		$kachel( $d['passkey'], 'Anmeldungen per Passkey', '' );
 		echo '</div><div class="fgso-zwei">';
 		echo '<div class="fgso-karte"><div class="fgso-kh"><h2>Häufigste falsche Benutzernamen</h2></div>';
-		echo self::rangliste( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		// phpcs:disable WordPress.Security.EscapeOutput.OutputNotEscaped -- rangliste() escaped alle Werte selbst
+		echo self::rangliste(
 			$d['namen'],
 			static function ( $n ) {
 				return ( username_exists( $n ) || email_exists( $n ) ) ? '· Konto existiert' : '· existiert nicht';
 			}
 		);
 		echo '</div><div class="fgso-karte"><div class="fgso-kh"><h2>IPs mit den meisten Fehlversuchen</h2></div>';
-		echo self::rangliste( $d['ips'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		echo self::rangliste( $d['ips'] );
 		echo '</div><div class="fgso-karte"><div class="fgso-kh"><h2>Erfolgreiche Anmeldungen nach Benutzerart</h2></div>';
 		$namen = array( 'admin' => 'Admin', 'kunde' => 'Kunde', 'gast' => 'Gast', 'angemeldet' => 'Angemeldet', 'unbekannt' => 'unbekannt', '' => 'unbekannt' );
-		echo self::rangliste( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		echo self::rangliste(
 			array_map(
 				static function ( $r ) use ( $namen ) {
 					return array( 'n' => $namen[ $r['n'] ] ?? $r['n'], 'c' => $r['c'] );
@@ -135,6 +136,7 @@ class Anmeldeschutz {
 				$d['art']
 			)
 		);
+		// phpcs:enable WordPress.Security.EscapeOutput.OutputNotEscaped
 		echo '</div><div class="fgso-karte"><div class="fgso-kh"><h2>Zustand der Schutz-Einstellungen</h2></div><table class="fgso-t"><tbody>';
 		foreach ( self::zustand( $cov ) as $z ) {
 			printf( '<tr><td>%1$s</td><td>%2$s</td><td>%3$s</td></tr>', esc_html( $z[0] ), esc_html( $z[1] ), 'ok' === $z[2] ? '<span class="fgsa-ok">✔ gut</span>' : '<span class="fgsa-warn">⚠ prüfen</span>' );
