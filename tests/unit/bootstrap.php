@@ -26,8 +26,10 @@ function wp_json_encode( $d, $f = 0 ) { return json_encode( $d, $f ); }
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
 function esc_html( $s ) { return htmlspecialchars( $s ); }
 $GLOBALS['__transients'] = array();
-function get_transient( $k ) { return $GLOBALS['__transients'][ $k ] ?? false; }
-function set_transient( $k, $v ) { $GLOBALS['__transients'][ $k ] = $v; return true; }
+if ( ! function_exists( 'get_transient' ) ) {
+	function get_transient( $k ) { return $GLOBALS['__transients'][ $k ] ?? false; }
+	function set_transient( $k, $v ) { $GLOBALS['__transients'][ $k ] = $v; return true; }
+}
 function wp_cache_get() { return false; }
 function wp_cache_set() {}
 function wp_cache_delete() {}
