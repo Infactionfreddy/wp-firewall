@@ -27,7 +27,8 @@ check( empty( ctx_fuer( array( 'XSS-004@/wp-json/wp/v2/' ), '/wp-json/wp/v2/../.
 echo "REGEL@param:\n";
 $c = ctx_fuer( array( 'XSS-004@content' ), '/x/' );
 check( null === $fw->evaluate( eingabe( 'body', 'body[content]', '<form></form>' ), $c ), 'Parameter content ausgenommen' );
-check( null === $fw->evaluate( eingabe( 'body', 'body[a][content]', '<form></form>' ), $c ), 'verschachtelter Parameter content ausgenommen' );
+check( 'XSS-004' === ( $fw->evaluate( eingabe( 'body', 'body[a][content]', '<form></form>' ), $c )['id'] ?? '' ), 'verschachtelter Parameter a[content] nicht ausgenommen (nur oberste Ebene)' );
+check( 'XSS-004' === ( $fw->evaluate( eingabe( 'cookie', 'content', '<form></form>' ), $c )['id'] ?? '' ), 'Cookie nie per Parametername ausgenommen' );
 check( 'XSS-004' === ( $fw->evaluate( eingabe( 'body', 'body[titel]', '<form></form>' ), $c )['id'] ?? '' ), 'anderer Parameter bleibt geprüft' );
 check( 'XSS-004' === ( $fw->evaluate( eingabe( 'query', 'query[content]', '<form></form>' ), array() )['id'] ?? '' ), 'ohne Ausnahme blockiert' );
 

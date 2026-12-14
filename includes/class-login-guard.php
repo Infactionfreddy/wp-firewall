@@ -236,7 +236,7 @@ class Login_Guard {
 		Blocklist::reset( 'lf:' . $ip );
 		Log::add(
 			'login_lockout',
-			sprintf( 'Login für %s gesperrt: %s', $ip, $why ),
+			sprintf( 'Login gesperrt: %s', $why ),
 			array( 'severity' => Log::WARNING, 'user_id' => 0, 'username' => $username )
 		);
 		// Eskalation: 3 Sperren in 24 h → komplette Website-Sperre für 24 h.

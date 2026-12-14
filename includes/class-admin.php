@@ -1011,6 +1011,9 @@ define( \'FGS_DISABLE\', true );           // Plugin komplett aussetzen</pre><p 
 		if ( is_array( $last ) ) {
 			printf( '<p class="description">Zuletzt geprüft: Version <strong>%1$s</strong>, Schlüssel-Kennung <code>%2$s</code>, Ergebnis: %3$s (%4$s)</p>', esc_html( (string) $last['version'] ), esc_html( '' !== (string) $last['schluessel'] ? (string) $last['schluessel'] : '–' ), esc_html( (string) $last['ergebnis'] ), esc_html( wp_date( 'd.m.Y H:i', (int) $last['zeit'] ) ) );
 		}
+		if ( is_array( $last ) && ! empty( $last['hinweis'] ) ) {
+			echo '<p class="description" role="status"><strong>' . esc_html( (string) $last['hinweis'] ) . '</strong></p>';
+		}
 		printf( '<form method="post" action="%1$s">%2$s<input type="hidden" name="action" value="fgs_update_check"><button class="button">Jetzt nach Updates suchen</button></form></div>', $post, wp_nonce_field( 'fgs_update_check', '_wpnonce', true, false ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 		$this->settings_form( 'tools' );

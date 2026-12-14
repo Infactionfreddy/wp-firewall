@@ -14,6 +14,8 @@ defined( 'ABSPATH' ) || exit;
  */
 class Log {
 
+	const PRIVACY_PAGE = 200;
+
 	const INFO     = 1;
 	const WARNING  = 2;
 	const CRITICAL = 3;
@@ -300,7 +302,11 @@ class Log {
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
 		$names = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT username FROM {$table} WHERE created < %d AND username <> '' AND username NOT LIKE %s LIMIT %d", $cut, '%***%', $max ) );
 		foreach ( (array) $names as $name ) {
-			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET username = %s WHERE username = %s AND created < %d", Datenschutz::mask_user( $name ), $name, $cut ) );
+			$mask = Datenschutz::mask_user( $name );
+			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET username = %s WHERE username = %s AND created < %d", $mask, $name, $cut ) );
+			if ( strlen( $name ) >= 3 ) { // Name auch im Meldungstext ersetzen (zu kurze Namen würden fremde Wörter treffen).
+				$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET message = REPLACE(message, %s, %s) WHERE created < %d AND message LIKE %s", $name, $mask, $cut, '%' . $wpdb->esc_like( $name ) . '%' ) );
+			}
 		}
 		// phpcs:enable
 		return count( (array) $names );
@@ -340,7 +346,7 @@ class Log {
 	 * @param string $email E-Mail.
 	 * @return array Zeilen.
 	 */
-	private static function privacy_rows( $email ) {
+	private static function privacy_rows( $email, $page = 1, $erase = false ) {
 		global $wpdb;
 		$user = get_user_by( 'email', $email );
 		$q    = self::privacy_where( $email, $user ? (string) $user->user_login : '', $user ? (int) $user->ID : 0 );
@@ -349,7 +355,10 @@ class Log {
 		}
 		$table = $wpdb->prefix . 'fgs_log';
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, created, event, message, username, ip FROM {$table} WHERE " . $q[0] . ' ORDER BY id DESC LIMIT 500', $q[1] ), ARRAY_A );
+		// Seitenweise (200 je Aufruf); beim Löschen werden schon gelöschte Zeilen nicht erneut gewählt, die Seite bleibt also immer die erste.
+		$extra = $erase ? " AND message <> '[gelöscht]'" : '';
+		$off   = $erase ? 0 : max( 0, (int) $page - 1 ) * self::PRIVACY_PAGE;
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, created, event, message, username, ip FROM {$table} WHERE " . $q[0] . $extra . ' ORDER BY id ASC LIMIT ' . self::PRIVACY_PAGE . ' OFFSET ' . $off, $q[1] ), ARRAY_A );
 	}
 
 	/**
@@ -384,9 +393,10 @@ class Log {
 	 * @param string $email E-Mail.
 	 * @return array
 	 */
-	public static function privacy_export( $email ) {
+	public static function privacy_export( $email, $page = 1 ) {
 		$items = array();
-		foreach ( self::privacy_rows( (string) $email ) as $r ) {
+		$rows  = self::privacy_rows( (string) $email, $page );
+		foreach ( $rows as $r ) {
 			$items[] = array(
 				'group_id'    => 'fgs-log',
 				'group_label' => 'Sicherheitsprotokoll',
@@ -399,7 +409,7 @@ class Log {
 				),
 			);
 		}
-		return array( 'data' => $items, 'done' => true );
+		return array( 'data' => $items, 'done' => count( $rows ) < self::PRIVACY_PAGE );
 	}
 
 	/**
@@ -408,14 +418,16 @@ class Log {
 	 * @param string $email E-Mail.
 	 * @return array
 	 */
-	public static function privacy_erase( $email ) {
+	public static function privacy_erase( $email, $page = 1 ) {
 		global $wpdb;
-		$n = 0;
-		foreach ( self::privacy_rows( (string) $email ) as $r ) {
-			$wpdb->update( $wpdb->prefix . 'fgs_log', array( 'username' => '***', 'ip' => Stats::mask_ip( (string) $r['ip'] ) ), array( 'id' => (int) $r['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$n    = 0;
+		$rows = self::privacy_rows( (string) $email, 1, true );
+		foreach ( $rows as $r ) {
+			// Name, IP, Meldungstext (kann Name/Adresse enthalten), Adresse ohne Parameter und Zusatzdaten (z. B. User-Agent) entfernen; die Zeile bleibt für Zählungen.
+			$wpdb->update( $wpdb->prefix . 'fgs_log', array( 'username' => '***', 'ip' => Stats::mask_ip( (string) $r['ip'] ), 'message' => '[gelöscht]', 'uri' => '', 'data' => null ), array( 'id' => (int) $r['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			++$n;
 		}
-		return array( 'items_removed' => $n, 'items_retained' => 0, 'messages' => array(), 'done' => true );
+		return array( 'items_removed' => $n, 'items_retained' => 0, 'messages' => array(), 'done' => count( $rows ) < self::PRIVACY_PAGE );
 	}
 	/**
 	 * IPs älterer Einträge kürzen (203.0.113.x). Die Zeile bleibt für Zählungen erhalten.

@@ -342,6 +342,7 @@ class Updater {
 			}
 		}
 		if ( '' === $fehler ) {
+			$check = array();
 			try {
 				$check  = self::pruefe_paket( $file, $tag, FGS_VERSION, $manifest, $msig );
 				$fehler = $check['ok'] ? '' : $check['grund'];
@@ -356,6 +357,7 @@ class Updater {
 				'version'    => '' !== $tag ? $tag : basename( (string) $package ),
 				'schluessel' => $key,
 				'manifest'   => null !== $manifest,
+				'hinweis'    => isset( $check['hinweis'] ) ? $check['hinweis'] : '',
 				'ergebnis'   => '' === $fehler ? ( null === $manifest ? 'ok, ohne Manifest (Übergang)' : 'ok' ) : 'abgelehnt: ' . $fehler,
 				'zeit'       => time(),
 			),
@@ -384,7 +386,7 @@ class Updater {
 	 * @return array ok, grund, schluessel (Kennung des Signaturschlüssels), manifest (bool).
 	 */
 	public static function pruefe_paket( $zip, $tag, $installed, $manifest = null, $manifest_sig = '' ) {
-		$res = array( 'ok' => false, 'grund' => '', 'schluessel' => '', 'manifest' => null !== $manifest );
+		$res = array( 'ok' => false, 'grund' => '', 'hinweis' => '', 'schluessel' => '', 'manifest' => null !== $manifest );
 		if ( ! preg_match( '/^\d+\.\d+\.\d+$/', (string) $tag ) ) {
 			$res['grund'] = 'Version im Tag ungültig';
 			return $res;
@@ -410,11 +412,20 @@ class Updater {
 				$res['grund'] = 'Dateiname im Manifest passt nicht';
 			} elseif ( ! hash_equals( strtolower( $m['sha256'] ), (string) hash_file( 'sha256', $zip ) ) ) {
 				$res['grund'] = 'Hash des Pakets passt nicht zum Manifest';
+			} elseif ( version_compare( $tag, (string) get_option( 'fgs_version_max', '0.0.0' ), '<' ) ) {
+				// Höchste je gesehene signierte Version: ein echtes, aber älteres signiertes Paket (Replay) wird auch dann abgelehnt, wenn die installierte Version zurückgesetzt wurde.
+				$res['grund'] = 'Rückfall: Version ' . get_option( 'fgs_version_max' ) . ' wurde schon gesehen, ' . $tag . ' ist älter';
 			} elseif ( isset( $m['min_installed'] ) && is_string( $m['min_installed'] ) && version_compare( $installed, $m['min_installed'], '<' ) ) {
 				$res['grund'] = 'Erst auf ' . $m['min_installed'] . ' aktualisieren';
 			}
 			if ( '' !== $res['grund'] ) {
 				return $res;
+			}
+			// Signiertes Ausgabedatum (Unix-Zeit oder ISO): zu alt = nur Hinweis, nie ablehnen (sonst legt ein stehender Kanal Updates lahm).
+			$rel  = isset( $m['released'] ) ? ( is_numeric( $m['released'] ) ? (int) $m['released'] : (int) strtotime( (string) $m['released'] ) ) : 0;
+			$tage = (int) apply_filters( 'fgs_update_max_alter_tage', 180 );
+			if ( $rel > 0 && time() - $rel > $tage * DAY_IN_SECONDS ) {
+				$res['hinweis'] = 'Update-Kanal veraltet: das signierte Manifest ist älter als ' . $tage . ' Tage.';
 			}
 		} elseif ( get_option( 'fgs_manifest_gesehen' ) ) {
 			// Einmal gesehen = ab dann Pflicht (der Filter kann das nicht lockern): sonst könnte das Löschen der Datei auf "ohne Manifest" zurückstufen.
@@ -432,6 +443,9 @@ class Updater {
 		}
 		if ( null !== $manifest ) {
 			update_option( 'fgs_manifest_gesehen', 1, true );
+			if ( version_compare( $tag, (string) get_option( 'fgs_version_max', '0.0.0' ), '>' ) ) {
+				update_option( 'fgs_version_max', $tag, true );
+			}
 		}
 		$res['ok'] = true;
 		return $res;

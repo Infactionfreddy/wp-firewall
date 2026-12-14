@@ -63,18 +63,19 @@ class Firewall {
 	 */
 	public function early() {
 		$block = null;
-		$check = false;
+		$check = true; // fail-closed: bei Setup-Fehler läuft die Regelprüfung trotzdem; nur off/CLI/Allowlist schalten sie ab.
 		// Fehler in der Infrastruktur (Sperrliste, Einstellungen) lassen die Seite weiterlaufen (fail-open), mit Vermerk und höchstens einer Mail je Tag.
 		$this->guarded(
 			function () use ( &$block, &$check ) {
 				if ( 'off' === Settings::get( 'waf_mode' ) || $this->is_cli() ) {
+					$check = false;
 					return;
 				}
 				$ip = IP::get();
 				if ( IP::is_allowlisted( $ip ) ) {
+					$check = false;
 					return;
 				}
-				$check = true;
 				$block = Blocklist::find( $ip );
 			}
 		);
@@ -126,7 +127,7 @@ class Firewall {
 	 * Hooks für späte Prüfungen.
 	 */
 	public function register() {
-		if ( 'off' === Settings::get( 'waf_mode' ) ) {
+		if ( 'off' === Settings::get( 'waf_mode' ) || ( defined( 'FGS_DISABLE_FIREWALL' ) && FGS_DISABLE_FIREWALL ) ) {
 			return;
 		}
 		// Falls early() nicht lief (z. B. Firewall per Konstante deaktiviert) passiert hier nichts.
@@ -158,7 +159,12 @@ class Firewall {
 					return;
 				}
 				// Rate-Limit für anonyme Besucher (nach der Pfad-Ausnahme).
-				if ( ! $st['user'] && null !== $this->rate_decision( $st['ip'], $this->request_path(), $this->query_strings(), isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) $_SERVER['HTTP_USER_AGENT'] : '' ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+				$rq = $this->query_strings();
+				$rr = $this->rest_route_param();
+				if ( null !== $rr ) {
+					$rq['rest_route'] = $rr; // auch aus POST: rest_route gewinnt vor dem Pfad.
+				}
+				if ( ! $st['user'] && null !== $this->rate_decision( $st['ip'], $this->request_path(), $rq, isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) $_SERVER['HTTP_USER_AGENT'] : '' ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 					$st['rate'] = true;
 					return;
 				}
@@ -229,6 +235,7 @@ class Firewall {
 	public static function exceptions( array $lines, $path, array $query = array(), $raw_path = null, $rest_route = null ) {
 		$out  = array( 'skip_groups' => array(), 'skip_rules' => array(), 'skip_params' => array() );
 		$path = self::normalize_path( (string) $path );
+		$pfad = self::effective_path( $path, $rest_route ); // null = rest_route ungültig: keine Pfad-Ausnahme.
 		foreach ( $lines as $line ) {
 			if ( ! preg_match( '/^([A-Z]+-\d{3})@(.+)$/', trim( (string) $line ), $m ) ) {
 				continue;
@@ -245,7 +252,7 @@ class Firewall {
 				list( $spec, $cond ) = explode( '?', $spec, 2 );
 			}
 			// Der ganze Shop nur mit Query-Bedingung; ohne sie darf „/“ nie eine Regel ausnehmen.
-			if ( '/' === $spec ? ( '' === $cond || '/' !== $path ) : ! self::path_prefix_match( $path, $spec ) ) {
+			if ( null === $pfad || ( '/' === $spec ? ( '' === $cond || '/' !== $pfad ) : ! self::path_prefix_match( $pfad, $spec ) ) ) {
 				continue;
 			}
 			if ( '' !== $cond ) {
@@ -262,6 +269,25 @@ class Firewall {
 			$out['skip_groups'][] = 'xss';
 		}
 		return $out;
+	}
+
+	/**
+	 * Pfad, der für Pfad-Ausnahmen zählt: WordPress wertet rest_route (GET/POST, bei beliebigem Pfad) vor dem Pfad aus, dann gilt die Route
+	 * (als /wp-json/<Route>); ist sie leer oder enthält Tricks, gibt es keine Pfad-Ausnahme (null).
+	 *
+	 * @param string      $path       Normalisierter Pfad.
+	 * @param string|null $rest_route rest_route (null = nicht vorhanden).
+	 * @return string|null
+	 */
+	public static function effective_path( $path, $rest_route ) {
+		if ( null === $rest_route ) {
+			return $path;
+		}
+		$route = (string) $rest_route;
+		if ( '' === $route || '/' !== $route[0] || self::raw_bad( $route ) ) {
+			return null;
+		}
+		return self::normalize_path( '/wp-json' . $route );
 	}
 
 	/**
@@ -283,7 +309,7 @@ class Firewall {
 			$rest_route = (string) $rest_route;
 			$base = rtrim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' );
 			return ! self::raw_bad( $rest_route ) && ( $base . '/index.php' === $raw_path || $base . '/' === $raw_path || 0 === strpos( $raw_path, $base . '/wp-json/' ) )
-				&& ( 0 === strpos( $rest_route, '/wc/store/' ) || 0 === strpos( $rest_route, '/royals/v1/' ) );
+				&& ( 0 === strpos( $rest_route, '/wc/store/' ) || 0 === strpos( $rest_route, '/royals/v1/' ) || self::is_payment_route( $rest_route ) );
 		}
 		foreach ( array( '/wp-json/wc/store/', '/wc-ajax/', '/wp-json/royals/v1/' ) as $prefix ) {
 			if ( self::path_prefix_match( $path, $prefix ) ) {
@@ -311,13 +337,18 @@ class Firewall {
 	/**
 	 * Gehört der Parameter zu einer Ausnahme (Name gleich oder letzter Teil von body[a][name])?
 	 *
+	 * @param string   $target Eingabe-Gruppe (query, body, cookie …).
 	 * @param string   $param Parameter-Schlüssel der Eingabe.
 	 * @param string[] $names Ausgenommene Namen.
 	 * @return bool
 	 */
-	private static function param_excepted( $param, array $names ) {
+	private static function param_excepted( $target, $param, array $names ) {
+		if ( ! in_array( $target, array( 'query', 'body' ), true ) ) {
+			return false; // Cookies, UA und Pfad nie per Parametername ausnehmen.
+		}
 		foreach ( $names as $n ) {
-			if ( $param === $n || substr( $param, -strlen( $n ) - 2 ) === '[' . $n . ']' ) {
+			// Nur oberste Ebene: name oder query[name]/body[name], nicht x[name].
+			if ( $param === $n || $param === $target . '[' . $n . ']' ) {
 				return true;
 			}
 		}
@@ -413,6 +444,12 @@ class Firewall {
 		if ( false !== $cached ) {
 			return 'ja' === $cached;
 		}
+		// Höchstens 30 Auflösungen je Minute (sonst binden gefälschte Bot-UAs den Server mit DNS-Abfragen): darüber gilt der Besucher als Nicht-Bot.
+		$zk = (int) get_transient( 'fgs_rdns_n' );
+		if ( $zk >= (int) apply_filters( 'fgs_rdns_pro_minute', 30 ) ) {
+			return false;
+		}
+		set_transient( 'fgs_rdns_n', $zk + 1, 60 );
 		$host = apply_filters( 'fgs_rdns_lookup', null, $ip );
 		if ( null === $host ) {
 			$host = function_exists( 'gethostbyaddr' ) ? (string) @gethostbyaddr( $ip ) : ''; // phpcs:ignore WordPress.PHP.NoSilencedErrors
@@ -460,6 +497,17 @@ class Firewall {
 	}
 
 	/**
+	 * REST-Route eines Zahlungs-Webhooks (Filter fgs_payment_rest_routes; Standard: woocommerce-paypal-payments)?
+	 *
+	 * @param string $route Route, z. B. /paypal/v1/incoming.
+	 * @return bool
+	 */
+	public static function is_payment_route( $route ) {
+		$route = rtrim( strtolower( (string) $route ), '/' );
+		return '' !== $route && ! self::raw_bad( $route ) && in_array( $route, array_map( 'strtolower', (array) apply_filters( 'fgs_payment_rest_routes', array( '/paypal/v1/incoming' ) ) ), true );
+	}
+
+	/**
 	 * Zahlungs-Webhook-Adresse (/wc-api/<Gateway>/ oder / mit ?wc-api=<Gateway>)? Nur bekannte Gateways (Filter fgs_wc_api_gateways); bei beiden Angaben müssen alle stimmen.
 	 *
 	 * @param string $path  Normalisierter Pfad.
@@ -467,6 +515,17 @@ class Firewall {
 	 * @return bool
 	 */
 	public static function is_payment_hook( $path, array $query ) {
+		$methode = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		// rest_route gewinnt vor dem Pfad: dann zählt nur die Route (kein Webhook-Pfad mit fremder Route).
+		if ( isset( $query['rest_route'] ) ) {
+			return is_string( $query['rest_route'] ) && 'POST' === $methode && self::is_payment_route( $query['rest_route'] );
+		}
+		if ( self::path_prefix_match( $path, '/wp-json/' ) && self::is_payment_route( substr( $path, 8 ) ) ) {
+			return 'POST' === $methode;
+		}
+		if ( ! in_array( $methode, array( 'GET', 'POST' ), true ) ) {
+			return false;
+		}
 		$gateways = array_map( 'strtolower', (array) apply_filters( 'fgs_wc_api_gateways', array( 'wc_gateway_paypal' ) ) );
 		$werte    = array();
 		if ( isset( $query['wc-api'] ) ) {
@@ -497,7 +556,7 @@ class Firewall {
 	 * @return string[]
 	 */
 	public static function staff_skip_groups( $raw_path, $user_id, $rest_route = null ) {
-		if ( ! $user_id || ! Settings::get( 'waf_admin_bypass' ) || ! self::is_staff( $user_id ) ) {
+		if ( ! $user_id || ! Settings::get( 'waf_admin_bypass' ) || IP::seite_fremd() || ! self::is_staff( $user_id ) ) {
 			return array();
 		}
 		$raw_path = (string) $raw_path;
@@ -628,7 +687,7 @@ class Firewall {
 	 * 404-Flut erkennen (Scanner, die Pfade durchprobieren).
 	 */
 	public function track_404() {
-		if ( ! is_404() || ! Settings::get( 'notfound_limit_enabled' ) || is_user_logged_in() || IP::fremd_ausgeloest() ) {
+		if ( ( defined( 'FGS_DISABLE_FIREWALL' ) && FGS_DISABLE_FIREWALL ) || ! is_404() || ! Settings::get( 'notfound_limit_enabled' ) || is_user_logged_in() || IP::fremd_ausgeloest() ) {
 			return;
 		}
 		$ip = IP::get();
@@ -812,7 +871,7 @@ class Firewall {
 					continue;
 				}
 				foreach ( $inputs[ $target ] as $param => $value ) {
-					if ( '' === $value || ( isset( $skip_p[ $rule['id'] ] ) && self::param_excepted( (string) $param, (array) $skip_p[ $rule['id'] ] ) ) ) {
+					if ( '' === $value || ( isset( $skip_p[ $rule['id'] ] ) && self::param_excepted( $target, (string) $param, (array) $skip_p[ $rule['id'] ] ) ) ) {
 						continue;
 					}
 					// Regeln mit eigenem, linearem Scanner prüfen den ganzen Wert am Stück
@@ -1079,7 +1138,10 @@ class Firewall {
 	 */
 	private function path_allowed() {
 		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$path = $this->request_path();
+		$path = self::effective_path( $this->request_path(), $this->rest_route_param() ); // bei rest_route zählt die Route, nicht der Pfad
+		if ( null === $path ) {
+			return (bool) apply_filters( 'fgs_waf_skip_request', false, $uri );
+		}
 		foreach ( Settings::lines( 'waf_allow_paths' ) as $prefix ) {
 			if ( preg_match( '/^[A-Z]+-\d{3}@/', $prefix ) ) {
 				continue; // REGEL@…-Zeilen nehmen nur diese eine Regel aus (exceptions()).

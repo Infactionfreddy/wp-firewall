@@ -27,8 +27,8 @@ if ( false === $key || SODIUM_CRYPTO_SIGN_SECRETKEYBYTES !== strlen( $key ) ) {
 $zip = $argv[1];
 $sig = sodium_crypto_sign_detached( file_get_contents( $zip ), $key );
 file_put_contents( $zip . ".sig", base64_encode( $sig ) );
-// Signiertes Manifest (Version, Dateiname, SHA-256, min_installed): das Plugin prüft es vor dem Entpacken (Rückfall-/Austausch-Schutz).
-$man = json_encode( array( "version" => $argv[2], "file" => basename( $zip ), "sha256" => hash_file( "sha256", $zip ), "min_installed" => "1.0.0" ), JSON_UNESCAPED_SLASHES );
+// Signiertes Manifest (Version, Dateiname, SHA-256, min_installed, released): das Plugin prüft es vor dem Entpacken (Rückfall-/Austausch-Schutz).
+$man = json_encode( array( "version" => $argv[2], "file" => basename( $zip ), "sha256" => hash_file( "sha256", $zip ), "min_installed" => "1.0.0", "released" => time() ), JSON_UNESCAPED_SLASHES );
 $mfile = dirname( $zip ) . "/wp-firewall-" . $argv[2] . ".json";
 file_put_contents( $mfile, $man );
 file_put_contents( $mfile . ".sig", base64_encode( sodium_crypto_sign_detached( $man, $key ) ) );

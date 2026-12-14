@@ -149,15 +149,37 @@ class Selbstcheck {
 	 */
 	public static function fehler_melden( $text ) {
 		$text = Datenschutz::safe_text( preg_replace( '/\b\d{1,3}(?:\.\d{1,3}){3}\b/', '', (string) $text ), 120 );
-		update_option( 'fgs_fehler', array( 'zeit' => time(), 'text' => $text ), false );
+		// Drossel: bei einem Fehler-Sturm höchstens alle 5 Minuten schreiben (Option + Protokoll), nicht bei jeder Anfrage.
+		if ( ! get_transient( 'fgs_fehler_t' ) ) {
+			set_transient( 'fgs_fehler_t', 1, 5 * MINUTE_IN_SECONDS );
+			update_option( 'fgs_fehler', array( 'zeit' => time(), 'text' => $text ), false );
+			self::fehler_protokoll( $text );
+		}
+		if ( get_transient( 'fgs_fehler_mail' ) ) {
+			return;
+		}
+		self::fehler_mail( $text );
+	}
+
+	/**
+	 * Fehler ins Protokoll (ein defektes Protokoll darf nie selbst zum Fehler werden).
+	 *
+	 * @param string $text Text.
+	 */
+	private static function fehler_protokoll( $text ) {
 		try {
 			Log::add( 'interner_fehler', 'Interner Fehler: ' . $text, array( 'severity' => Log::CRITICAL, 'user_id' => 0 ) );
 		} catch ( \Throwable $e ) {
 			unset( $e ); // Protokoll selbst defekt: der Vermerk in der Option und die Mail genügen.
 		}
-		if ( get_transient( 'fgs_fehler_mail' ) ) {
-			return;
-		}
+	}
+
+	/**
+	 * Admin-Mail, höchstens einmal je Tag.
+	 *
+	 * @param string $text Text.
+	 */
+	private static function fehler_mail( $text ) {
 		set_transient( 'fgs_fehler_mail', 1, DAY_IN_SECONDS );
 		$to = (string) get_option( 'admin_email' );
 		if ( '' !== $to && function_exists( 'wp_mail' ) ) {
