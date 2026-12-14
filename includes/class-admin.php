@@ -48,7 +48,7 @@ class Admin {
 		add_action( 'admin_notices', array( $this, 'global_notices' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( FGS_FILE ), array( $this, 'action_links' ) );
 
-		foreach ( array( 'save', 'block_add', 'block_remove', 'allow_self', 'htaccess', 'mu', 'export', 'import', 'log_export', 'log_clear', 'test_mail', 'update_check', 'geoip', 'login_unlock' ) as $a ) {
+		foreach ( array( 'save', 'block_add', 'block_remove', 'allow_self', 'htaccess', 'mu', 'export', 'import', 'log_export', 'log_clear', 'test_mail', 'update_check', 'geoip', 'login_unlock', 'scharfcheck' ) as $a ) {
 			add_action( 'admin_post_fgs_' . $a, array( $this, 'handle_' . $a ) );
 		}
 	}
@@ -443,6 +443,10 @@ class Admin {
 		$c[] = $mu ? array( 'ok', 'Frühstart-Loader aktiv (Firewall läuft vor allen Plugins).' ) : array( 'warn', 'Frühstart-Loader nicht installiert – <a href="' . esc_url( $this->url( 'tools' ) ) . '">unter Werkzeuge installieren</a>.' );
 		$proxy = IP::unconfigured_proxy_header();
 		$c[] = $proxy ? array( 'bad', 'Proxy/CDN erkannt (' . esc_html( $proxy ) . '), IP-Quelle nicht konfiguriert. Erkannte IP: <code>' . esc_html( IP::get() ) . '</code>' ) : array( 'ok', 'IP-Erkennung: <code>' . esc_html( IP::get() ) . '</code> (Ihre aktuelle IP).' );
+		$alt = array_merge( IP::list_errors( (string) Settings::get( 'ip_allowlist', '' ), true ), IP::list_errors( (string) Settings::get( 'trusted_proxies', '' ), false ) );
+		if ( $alt ) {
+			$c[] = array( 'bad', 'Allowlist/Proxy-Liste enthält ungültige oder zu breite Einträge (<code>' . esc_html( implode( '; ', $alt ) ) . '</code>). Beim nächsten Speichern werden sie abgelehnt; Einträge mit /0 wirken nicht.' );
+		}
 		$c[] = 'disable' === Settings::get( 'xmlrpc_mode' ) ? array( 'ok', 'XML-RPC deaktiviert.' ) : array( 'warn', 'XML-RPC ist erreichbar.' );
 		$c[] = ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY && defined( 'WP_DEBUG' ) && WP_DEBUG ) ? array( 'bad', 'WP_DEBUG_DISPLAY ist aktiv – Fehlermeldungen sind öffentlich sichtbar.' ) : array( 'ok', 'Fehlerausgabe ist nicht öffentlich.' );
 		$c[] = ( Settings::get( 'disable_file_editor' ) || ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ) ? array( 'ok', 'Datei-Editor im Backend gesperrt.' ) : array( 'warn', 'Theme-/Plugin-Editor ist aktiv.' );
@@ -960,6 +964,18 @@ class Admin {
 define( \'FGS_DISABLE_FIREWALL\', true );  // Firewall aussetzen
 define( \'FGS_DISABLE\', true );           // Plugin komplett aussetzen</pre><p class="description">Alternativ den Plugin-Ordner per FTP umbenennen. Danach Ursache beheben und Zeile wieder entfernen.</p></div></div>';
 
+		echo '<div class="fgs-panel"><h2>Vor dem Scharfschalten prüfen</h2><p>Prüft, ob Sie sich beim Wechsel in den Schutzmodus aussperren könnten.</p>';
+		printf( '<form method="post" action="%1$s">%2$s<input type="hidden" name="action" value="fgs_scharfcheck"><button class="button">Jetzt prüfen</button></form>', $post, wp_nonce_field( 'fgs_scharfcheck', '_wpnonce', true, false ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		$check = get_transient( 'fgs_scharfcheck_' . get_current_user_id() );
+		if ( is_array( $check ) ) {
+			echo '<ul class="fgs-checks" role="status">';
+			foreach ( $check as $c ) {
+				printf( '<li class="fgs-check-%1$s"><span class="fgs-ico"></span>%2$s</li>', esc_attr( $c[0] ), esc_html( $c[1] ) );
+			}
+			echo '</ul>';
+		}
+		echo '</div>';
+
 		echo '<div class="fgs-grid"><div class="fgs-panel"><h2>Einstellungen exportieren / importieren</h2>';
 		printf( '<form method="post" action="%1$s" class="fgs-inline">%2$s<input type="hidden" name="action" value="fgs_export"><button class="button">Export (JSON)</button></form>', $post, wp_nonce_field( 'fgs_export', '_wpnonce', true, false ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		printf( '<form method="post" action="%1$s" enctype="multipart/form-data">%2$s<input type="hidden" name="action" value="fgs_import"><p><input type="file" name="file" accept="application/json,.json" aria-label="Einstellungsdatei (JSON)" required> <button class="button">Importieren</button></p></form>', $post, wp_nonce_field( 'fgs_import', '_wpnonce', true, false ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
@@ -980,6 +996,16 @@ define( \'FGS_DISABLE\', true );           // Plugin komplett aussetzen</pre><p 
 		printf( '<form method="post" action="%1$s">%2$s<input type="hidden" name="action" value="fgs_update_check"><button class="button">Jetzt nach Updates suchen</button></form></div>', $post, wp_nonce_field( 'fgs_update_check', '_wpnonce', true, false ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 		$this->settings_form( 'tools' );
+	}
+
+	/**
+	 * „Vor dem Scharfschalten prüfen“ ausführen; Ergebnis kurz bereithalten.
+	 */
+	public function handle_scharfcheck() {
+		$this->require_cap();
+		check_admin_referer( 'fgs_scharfcheck' );
+		set_transient( 'fgs_scharfcheck_' . get_current_user_id(), Selbstcheck::lauf( Selbstcheck::umgebung() ), 10 * MINUTE_IN_SECONDS );
+		$this->back( 'tools' );
 	}
 
 	/**
@@ -1042,19 +1068,17 @@ define( \'FGS_DISABLE\', true );           // Plugin komplett aussetzen</pre><p 
 			}
 		}
 
-		// Schutz vor Selbstaussperrung bei Proxy-Konfiguration.
+		// Schutz vor Selbstaussperrung und vor offener Allowlist: ungültige oder zu breite Einträge werden abgelehnt, nichts wird gespeichert.
+		$invalid = array();
 		if ( isset( $values['trusted_proxies'] ) ) {
-			$invalid = array();
-			foreach ( preg_split( '/[\r\n,]+/', (string) $values['trusted_proxies'] ) as $line ) {
-				$line = trim( preg_replace( '/#.*$/', '', $line ) );
-				if ( '' !== $line && ! IP::is_valid_ip_or_cidr( $line ) ) {
-					$invalid[] = $line;
-				}
-			}
-			if ( $invalid ) {
-				$this->flash( 'Ungültige Proxy-Einträge: ' . esc_html( implode( ', ', $invalid ) ), 'error' );
-				$this->back( $tab );
-			}
+			$invalid = array_merge( $invalid, array_map( static function ( $e ) { return 'Proxy ' . $e; }, IP::list_errors( (string) $values['trusted_proxies'], false ) ) );
+		}
+		if ( isset( $values['ip_allowlist'] ) ) {
+			$invalid = array_merge( $invalid, array_map( static function ( $e ) { return 'Allowlist ' . $e; }, IP::list_errors( (string) $values['ip_allowlist'], true ) ) );
+		}
+		if ( $invalid ) {
+			$this->flash( 'Nicht gespeichert. Ungültige IP-Einträge: ' . esc_html( implode( '; ', $invalid ) ), 'error' );
+			$this->back( $tab );
 		}
 
 		$before = Settings::all();
@@ -1198,6 +1222,11 @@ define( \'FGS_DISABLE\', true );           // Plugin komplett aussetzen</pre><p 
 	public function handle_allow_self() {
 		$this->require_cap();
 		check_admin_referer( 'fgs_allow_self' );
+		$problem = IP::self_allow_problem();
+		if ( '' !== $problem ) {
+			$this->flash( esc_html( $problem ), 'error' );
+			$this->back( 'blocks' );
+		}
 		$list   = Settings::lines( 'ip_allowlist' );
 		$list[] = IP::get() . ' # ' . wp_get_current_user()->user_login . ' ' . wp_date( 'd.m.Y' );
 		Settings::update( array( 'ip_allowlist' => implode( "\n", array_unique( $list ) ) ) );

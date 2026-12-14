@@ -141,7 +141,17 @@ class Settings {
 	 * @return string[]
 	 */
 	public static function lines( $key ) {
-		$raw = (string) self::get( $key, '' );
+		return self::split_lines( (string) self::get( $key, '' ) );
+	}
+
+	/**
+	 * Text in Zeilen (Kommas und Zeilenumbrüche trennen, # beginnt einen Kommentar).
+	 *
+	 * @param string $raw Text.
+	 * @return string[]
+	 */
+	public static function split_lines( $raw ) {
+		$raw = (string) $raw;
 		$out = array();
 		foreach ( preg_split( '/[\r\n,]+/', $raw ) as $line ) {
 			$line = trim( preg_replace( '/#.*$/', '', $line ) );

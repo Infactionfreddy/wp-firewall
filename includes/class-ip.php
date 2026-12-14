@@ -141,6 +141,88 @@ class IP {
 	}
 
 	/**
+	 * Prüft einen Listeneintrag (Allowlist, Proxys). Leerer Text = in Ordnung.
+	 *
+	 * Nie erlaubt: ungültige Einträge und alle Adressen (/0). Streng (Allowlist) zusätzlich: IPv4 größer als /16, IPv6 größer als /32.
+	 *
+	 * @param string $entry  IP oder CIDR.
+	 * @param bool   $strict Allowlist-Regeln anwenden.
+	 * @return string Fehlertext oder ''.
+	 */
+	public static function list_error( $entry, $strict = true ) {
+		$entry = trim( (string) $entry );
+		if ( ! self::is_valid_ip_or_cidr( $entry ) ) {
+			return 'ungültig';
+		}
+		if ( false === strpos( $entry, '/' ) ) {
+			return '';
+		}
+		$bits = (int) substr( $entry, strpos( $entry, '/' ) + 1 );
+		if ( 0 === $bits ) {
+			return 'würde alle Adressen umfassen';
+		}
+		$v6 = false !== strpos( (string) self::normalize( substr( $entry, 0, strpos( $entry, '/' ) ) ), ':' );
+		if ( $strict && $bits < ( $v6 ? 32 : 16 ) ) {
+			return 'zu großer Bereich (erlaubt: IPv4 ab /16, IPv6 ab /32)';
+		}
+		return '';
+	}
+
+	/**
+	 * Alle Fehler eines Listentexts (Kommentare mit # werden ignoriert).
+	 *
+	 * @param string $text   Zeilentext.
+	 * @param bool   $strict Allowlist-Regeln anwenden.
+	 * @return string[] „Eintrag: Grund“.
+	 */
+	public static function list_errors( $text, $strict = true ) {
+		$out = array();
+		foreach ( Settings::split_lines( $text ) as $entry ) {
+			$e = self::list_error( $entry, $strict );
+			if ( '' !== $e ) {
+				$out[] = $entry . ': ' . $e;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Einträge, die nie wirken dürfen (/0), aus einer gespeicherten Liste entfernen (Altwerte aus früheren Versionen).
+	 *
+	 * @param string[] $lines Einträge.
+	 * @return string[]
+	 */
+	private static function without_open_nets( array $lines ) {
+		return array_values(
+			array_filter(
+				$lines,
+				static function ( $e ) {
+					return '' === self::list_error( $e, false );
+				}
+			)
+		);
+	}
+
+	/**
+	 * Kann „Meine IP zur Allowlist“ sicher ausgeführt werden? Leerer Text = ja.
+	 *
+	 * Hinter einem nicht eingestellten Proxy/CDN wäre die erkannte IP die des Proxys: die Allowlist würde die Firewall für alle öffnen.
+	 *
+	 * @return string Hinweis oder ''.
+	 */
+	public static function self_allow_problem() {
+		$ip = self::get();
+		if ( '' === $ip || '0.0.0.0' === $ip || '::' === $ip ) {
+			return 'Ihre IP konnte nicht erkannt werden.';
+		}
+		$header = self::unconfigured_proxy_header();
+		if ( null !== $header ) {
+			return 'Proxy/CDN erkannt (' . $header . '): erst die IP-Quelle einstellen, sonst würde die Allowlist die Firewall für alle Besucher öffnen.';
+		}
+		return '';
+	}
+
+	/**
 	 * Liegt $ip in $cidr (oder ist gleich einer Einzel-IP)?
 	 *
 	 * @param string $ip   IP.
@@ -205,7 +287,7 @@ class IP {
 	 * @return bool
 	 */
 	public static function is_trusted_proxy( $ip ) {
-		return self::in_list( $ip, Settings::lines( 'trusted_proxies' ) );
+		return self::in_list( $ip, self::without_open_nets( Settings::lines( 'trusted_proxies' ) ) );
 	}
 
 	/**
@@ -239,6 +321,6 @@ class IP {
 	 */
 	public static function is_allowlisted( $ip = null ) {
 		$ip = null === $ip ? self::get() : $ip;
-		return (bool) apply_filters( 'fgs_ip_allowlisted', self::in_list( $ip, Settings::lines( 'ip_allowlist' ) ), $ip );
+		return (bool) apply_filters( 'fgs_ip_allowlisted', self::in_list( $ip, self::without_open_nets( Settings::lines( 'ip_allowlist' ) ) ), $ip );
 	}
 }

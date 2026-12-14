@@ -64,6 +64,7 @@ fgs_waf_rules, fgs_waf_skip_request, fgs_waf_bypass_capability, fgs_ip_allowlist
 
 = 1.4.0 =
 * Mitarbeiter (Redaktion, Shop-Manager) werden nie über die IP ausgesperrt; nur die XSS-Regeln sind auf Redaktionspfaden gelockert, SQL-/Code-Regeln gelten auch für Admins.
+* Allowlist/Proxy-Liste: ungültige und zu breite Einträge (z. B. 0.0.0.0/0) werden abgelehnt; „Meine IP“ nur mit eingestellter IP-Quelle; Knopf „Vor dem Scharfschalten prüfen“.
 
 = 1.3.0 =
 * Regeln je Benutzerart: Backend- und REST-Schreibzugriffe von Kunden zunächst im Lernmodus protokollieren, optional blockieren.
