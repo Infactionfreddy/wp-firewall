@@ -48,6 +48,7 @@ class Log {
 			'login_konto_bremse' => 'Konto-Bremse bei Fehlversuchen',
 			'pw_limit'           => 'Passwort-vergessen-Grenze erreicht',
 			'konto_auffaellig'   => 'Konto löst wiederholt Firewall-Regeln aus',
+			'interner_fehler'    => 'Interner Fehler der Firewall',
 			'klasse_learn'       => 'Benutzerart-Regel würde blockieren',
 			'klasse_block'       => 'Benutzerart-Regel blockiert',
 			'admin_aktion'       => 'Admin-Aktion',

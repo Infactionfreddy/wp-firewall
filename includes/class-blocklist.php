@@ -31,13 +31,8 @@ class Blocklist {
 			$wpdb->prepare( "SELECT * FROM {$table} WHERE ip = %s AND is_range = 0 AND (expires = 0 OR expires > %d) ORDER BY expires = 0 DESC, expires DESC LIMIT 1", $ip, $now ),
 			ARRAY_A
 		);
-		if ( ! $row ) {
-			$ranges = wp_cache_get( 'ranges', 'fgs' );
-			if ( false === $ranges ) {
-				$ranges = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE is_range = 1 AND (expires = 0 OR expires > %d)", $now ), ARRAY_A );
-				wp_cache_set( 'ranges', $ranges, 'fgs', 300 );
-			}
-			foreach ( $ranges as $range ) {
+		if ( ! $row && '' === (string) $wpdb->last_error ) {
+			foreach ( self::ranges( $wpdb, $table, $now ) as $range ) {
 				if ( IP::in_range( $ip, $range['ip'] ) ) {
 					$row = $range;
 					break;
@@ -45,9 +40,86 @@ class Blocklist {
 			}
 		}
 		// phpcs:enable
+		// Tabelle fehlt oder DB-Fehler: fail-open (Seite läuft weiter), aber mit Vermerk für Gesundheitskarte und Widget.
+		self::fehler_vermerken( '' !== (string) $wpdb->last_error );
 		$wpdb->suppress_errors( $suppress );
 
 		return $row ? $row : null;
+	}
+
+	/**
+	 * Aktive Bereichssperren: Objekt-Cache, sonst die Option (5 Minuten), sonst Datenbank. Die Option ersetzt den flüchtigen Cache ohne persistenten Objekt-Cache.
+	 *
+	 * @param \wpdb $wpdb  Datenbank.
+	 * @param string $table Tabelle.
+	 * @param int    $now   Jetzt.
+	 * @return array
+	 */
+	private static function ranges( $wpdb, $table, $now ) {
+		$ranges = wp_cache_get( 'ranges', 'fgs' );
+		if ( false !== $ranges ) {
+			return (array) $ranges;
+		}
+		$opt = get_option( 'fgs_ranges' );
+		if ( is_array( $opt ) && isset( $opt['t'], $opt['rows'] ) && (int) $opt['t'] > $now - 300 ) {
+			$rows = array_values(
+				array_filter(
+					(array) $opt['rows'],
+					static function ( $r ) use ( $now ) {
+						return 0 === (int) $r['expires'] || (int) $r['expires'] > $now;
+					}
+				)
+			);
+		} else {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE is_range = 1 AND (expires = 0 OR expires > %d) LIMIT 500", $now ), ARRAY_A );
+			if ( '' === (string) $wpdb->last_error ) {
+				update_option( 'fgs_ranges', array( 't' => $now, 'rows' => $rows ), true );
+			}
+		}
+		wp_cache_set( 'ranges', $rows, 'fgs', 300 );
+		return $rows;
+	}
+
+	/**
+	 * Gespeicherte Bereichssperren verwerfen (nach Änderungen).
+	 */
+	private static function ranges_verwerfen() {
+		wp_cache_delete( 'ranges', 'fgs' );
+		delete_option( 'fgs_ranges' );
+	}
+
+	/**
+	 * DB-Fehler der Sperrliste vermerken bzw. aufheben.
+	 *
+	 * @param bool $fehler Fehler aufgetreten?
+	 */
+	private static function fehler_vermerken( $fehler ) {
+		$alt = (int) get_option( 'fgs_blocklist_fehler', 0 );
+		if ( $fehler && ! $alt ) {
+			update_option( 'fgs_blocklist_fehler', time(), true );
+		} elseif ( ! $fehler && $alt ) {
+			update_option( 'fgs_blocklist_fehler', 0, true );
+		}
+	}
+
+	/**
+	 * Seit wann ist die Sperrliste nicht erreichbar? 0 = kein Fehler.
+	 *
+	 * @return int
+	 */
+	public static function fehler_seit() {
+		return (int) get_option( 'fgs_blocklist_fehler', 0 );
+	}
+
+	/**
+	 * Zähler im persistenten Objekt-Cache führen? Nur flüchtige Mengenzähler; Sperren und Anmelde-Zähler bleiben in der Tabelle.
+	 *
+	 * @param string $key Zählername.
+	 * @return bool
+	 */
+	private static function cache_zaehler( $key ) {
+		return function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() && function_exists( 'wp_cache_incr' ) && (bool) preg_match( '/^(?:rl:|waf:|wafx:|wb:|nf:|learn:)/', $key );
 	}
 
 	/**
@@ -107,7 +179,7 @@ class Blocklist {
 				)
 			);
 		}
-		wp_cache_delete( 'ranges', 'fgs' );
+		self::ranges_verwerfen();
 
 		Log::add(
 			'ip_blocked',
@@ -152,7 +224,7 @@ class Blocklist {
 		$row = $wpdb->get_row( $wpdb->prepare( "SELECT ip FROM {$table} WHERE id = %d", $id ), ARRAY_A );
 		if ( $row ) {
 			$wpdb->delete( $table, array( 'id' => (int) $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			wp_cache_delete( 'ranges', 'fgs' );
+			self::ranges_verwerfen();
 			Log::add( 'ip_unblocked', $row['ip'] . ' entsperrt' );
 		}
 	}
@@ -199,6 +271,13 @@ class Blocklist {
 	 * @return int Aktueller Stand.
 	 */
 	public static function increment( $key, $window ) {
+		if ( self::cache_zaehler( $key ) ) {
+			wp_cache_add( $key, 0, 'fgs_cnt', (int) $window );
+			$n = wp_cache_incr( $key, 1, 'fgs_cnt' );
+			if ( false !== $n ) {
+				return (int) $n;
+			}
+		}
 		global $wpdb;
 		$table = $wpdb->prefix . 'fgs_counters';
 		// nosemgrep: php.lang.security.weak-crypto.weak-crypto -- Schlüssel-Hash für den Zähler, kein Geheimnis
@@ -251,6 +330,9 @@ class Blocklist {
 	 * @return int
 	 */
 	public static function count( $key ) {
+		if ( self::cache_zaehler( $key ) ) {
+			return (int) wp_cache_get( $key, 'fgs_cnt' );
+		}
 		global $wpdb;
 		$table = $wpdb->prefix . 'fgs_counters';
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
@@ -263,6 +345,10 @@ class Blocklist {
 	 * @param string $key Zählername.
 	 */
 	public static function reset( $key ) {
+		if ( self::cache_zaehler( $key ) ) {
+			wp_cache_delete( $key, 'fgs_cnt' );
+			return;
+		}
 		global $wpdb;
 		// nosemgrep: php.lang.security.weak-crypto.weak-crypto -- Schlüssel-Hash für den Zähler, kein Geheimnis
 		$wpdb->delete( $wpdb->prefix . 'fgs_counters', array( 'ckey' => sha1( $key ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -278,6 +364,6 @@ class Blocklist {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}fgs_counters WHERE expires < %d", $now ) );
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}fgs_blocks WHERE expires > 0 AND expires < %d", $now - DAY_IN_SECONDS ) );
 		// phpcs:enable
-		wp_cache_delete( 'ranges', 'fgs' );
+		self::ranges_verwerfen();
 	}
 }

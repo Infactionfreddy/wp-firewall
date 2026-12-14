@@ -62,4 +62,106 @@ class Selbstcheck {
 			'config' => is_readable( $cfg ) ? (string) file_get_contents( $cfg ) : null, // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		);
 	}
+
+	/**
+	 * Gesundheitskarte: Zeilen [ 'ok'|'warn'|'bad', Text ] aus gesammelten Werten (testbar ohne WordPress-Umgebung).
+	 *
+	 * @param array $d tabellen (name => vorhanden), loader, letzter_lauf, cron (Zeit oder false), ext_cache, zaehler (Zeilen), messung (optional: n, avg, max).
+	 * @return array[]
+	 */
+	public static function gesundheit( array $d ) {
+		$rows = array();
+		$seit = Blocklist::fehler_seit();
+		$rows[] = $seit > 0 ? array( 'bad', 'Sperrliste nicht erreichbar seit ' . wp_date( 'd.m. H:i', $seit ) . ' – die Seite läuft ohne IP-Sperren weiter. Tabelle prüfen bzw. Plugin neu aktivieren.' ) : array( 'ok', 'Sperrliste erreichbar.' );
+		foreach ( (array) ( $d['tabellen'] ?? array() ) as $name => $da ) {
+			$rows[] = $da ? array( 'ok', 'Tabelle ' . $name . ' vorhanden.' ) : array( 'bad', 'Tabelle ' . $name . ' fehlt (Plugin neu aktivieren).' );
+		}
+		$rows[] = ! empty( $d['loader'] ) ? array( 'ok', 'Frühstart-Loader vorhanden.' ) : array( 'warn', 'Frühstart-Loader fehlt: die Firewall läuft erst nach anderen Plugins.' );
+		$lauf   = (int) ( $d['letzter_lauf'] ?? 0 );
+		$rows[] = ( $lauf > 0 && time() - $lauf < 3 * DAY_IN_SECONDS ) ? array( 'ok', 'Wartungslauf zuletzt vor ' . human_time_diff( $lauf, time() ) . '.' ) : array( 'warn', 'Wartungslauf (Protokoll aufräumen) lief seit über 3 Tagen nicht.' );
+		$rows[] = ! empty( $d['cron'] ) ? array( 'ok', 'Geplante Wartung (Cron) eingetragen.' ) : array( 'warn', 'Geplante Wartung (Cron) fehlt oder ist aus; das Protokoll wird nur beim Aufrufen des Backends aufgeräumt.' );
+		$rows[] = ! empty( $d['ext_cache'] ) ? array( 'ok', 'Objekt-Cache aktiv: Mengenzähler laufen ohne Datenbank.' ) : array( 'ok', 'Kein Objekt-Cache: Zähler laufen über die Datenbank (für kleine und mittlere Shops ausreichend).' );
+		$z      = (int) ( $d['zaehler'] ?? 0 );
+		$rows[] = $z > 100000 ? array( 'warn', 'Zähler-Tabelle ist groß (' . $z . ' Zeilen). Ein Objekt-Cache oder ein kürzeres Fenster entlastet sie.' ) : array( 'ok', 'Zähler-Tabelle klein (' . $z . ' Zeilen).' );
+		$m = (array) ( $d['messung'] ?? array() );
+		if ( ! empty( $m['n'] ) ) {
+			$rows[] = array( ( $m['avg'] ?? 0 ) > 50 ? 'warn' : 'ok', sprintf( 'Laufzeit der Prüfung je Anfrage: Ø %.1f ms, Maximum %.1f ms (Stichprobe, %d Messungen).', $m['avg'], $m['max'], $m['n'] ) );
+		}
+		$f = get_option( 'fgs_fehler' );
+		if ( is_array( $f ) && ! empty( $f['zeit'] ) && time() - (int) $f['zeit'] < 7 * DAY_IN_SECONDS ) {
+			$rows[] = array( 'bad', 'Interner Fehler am ' . wp_date( 'd.m. H:i', (int) $f['zeit'] ) . ': ' . esc_html( (string) $f['text'] ) . ' – die Anfrage lief ohne Prüfung weiter.' );
+		}
+		return $rows;
+	}
+
+	/**
+	 * Werte für gesundheit() aus der laufenden Installation.
+	 *
+	 * @return array
+	 */
+	public static function gesundheit_umgebung() {
+		global $wpdb;
+		$tabellen = array();
+		foreach ( array( 'fgs_log', 'fgs_blocks', 'fgs_counters' ) as $t ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$tabellen[ $t ] = (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . $t ) ) );
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$zaehler = $tabellen['fgs_counters'] ? (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}fgs_counters" ) : 0;
+		return array(
+			'tabellen'     => $tabellen,
+			'loader'       => defined( 'WPMU_PLUGIN_DIR' ) && file_exists( WPMU_PLUGIN_DIR . '/' . Admin::LOADER ),
+			'letzter_lauf' => (int) get_option( 'fgs_last_prune', 0 ),
+			'cron'         => wp_next_scheduled( 'fgs_daily_maintenance' ),
+			'ext_cache'    => function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache(),
+			'zaehler'      => $zaehler,
+			'messung'      => (array) get_option( 'fgs_messung', array() ),
+		);
+	}
+
+	/**
+	 * Laufzeit einer Prüfung (ms) in der Stichprobe festhalten: Anzahl, gleitender Mittelwert, Maximum. Nur ein Optionswert, selten geschrieben.
+	 *
+	 * @param float $ms     Dauer.
+	 * @param bool  $sample In die Stichprobe aufnehmen?
+	 */
+	public static function messwert( $ms, $sample ) {
+		if ( ! $sample ) {
+			return;
+		}
+		$m = (array) get_option( 'fgs_messung', array() );
+		$n = (int) ( $m['n'] ?? 0 );
+		update_option(
+			'fgs_messung',
+			array(
+				'n'   => $n + 1,
+				'avg' => ( (float) ( $m['avg'] ?? 0 ) * $n + $ms ) / ( $n + 1 ),
+				'max' => max( (float) ( $m['max'] ?? 0 ), (float) $ms ),
+			),
+			false
+		);
+	}
+
+	/**
+	 * Internen Fehler vermerken (ohne IP) und höchstens einmal je Tag den Admin per Mail informieren (ohne IP im Betreff).
+	 *
+	 * @param string $text Kurztext, ohne personenbezogene Daten.
+	 */
+	public static function fehler_melden( $text ) {
+		$text = Datenschutz::safe_text( preg_replace( '/\b\d{1,3}(?:\.\d{1,3}){3}\b/', '', (string) $text ), 120 );
+		update_option( 'fgs_fehler', array( 'zeit' => time(), 'text' => $text ), false );
+		try {
+			Log::add( 'interner_fehler', 'Interner Fehler: ' . $text, array( 'severity' => Log::CRITICAL, 'user_id' => 0 ) );
+		} catch ( \Throwable $e ) {
+			unset( $e ); // Protokoll selbst defekt: der Vermerk in der Option und die Mail genügen.
+		}
+		if ( get_transient( 'fgs_fehler_mail' ) ) {
+			return;
+		}
+		set_transient( 'fgs_fehler_mail', 1, DAY_IN_SECONDS );
+		$to = (string) get_option( 'admin_email' );
+		if ( '' !== $to && function_exists( 'wp_mail' ) ) {
+			wp_mail( $to, 'WP Firewall: interner Fehler', "Die Firewall hat einen internen Fehler abgefangen und die Anfrage ohne Prüfung weiterlaufen lassen (Regel-Engine-Fehler blockieren dagegen).\n\nFehler: " . $text . "\n\nDetails im Backend unter Sicherheit > Übersicht (Gesundheit) und im Protokoll. Diese Mail kommt höchstens einmal am Tag." );
+		}
+	}
 }

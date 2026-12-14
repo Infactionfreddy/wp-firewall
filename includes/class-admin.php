@@ -474,6 +474,11 @@ class Admin {
 		$updates = get_site_transient( 'update_plugins' );
 		$pending = is_object( $updates ) && ! empty( $updates->response ) ? count( $updates->response ) : 0;
 		$c[] = $pending ? array( 'warn', $pending . ' Plugin-Update(s) ausstehend. <a href="' . esc_url( admin_url( 'update-core.php' ) ) . '">Aktualisieren</a>' ) : array( 'ok', 'Alle Plugins aktuell (WordPress ' . esc_html( $wp_version ) . ').' );
+		foreach ( Selbstcheck::gesundheit( Selbstcheck::gesundheit_umgebung() ) as $row ) {
+			if ( 0 !== strpos( $row[1], 'Frühstart-Loader' ) ) { // Der Loader wird oben schon geprüft.
+				$c[] = $row;
+			}
+		}
 		return $c;
 	}
 

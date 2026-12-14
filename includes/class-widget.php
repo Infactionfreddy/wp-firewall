@@ -72,6 +72,10 @@ class Widget {
 		}
 		$labels = Log::labels();
 		echo '<style>.fgsw .z{display:flex;gap:16px;flex-wrap:wrap;margin:0 0 8px}.fgsw .z div{flex:1;min-width:90px}.fgsw .z b{display:block;font-size:22px;line-height:1.2}.fgsw .z span{color:#646970;font-size:12px}.fgsw ul{margin:8px 0 0}.fgsw li{display:flex;justify-content:space-between;gap:8px;margin:0 0 4px}.fgsw li span:last-child{color:#646970;white-space:nowrap}.fgsw-ok{color:#007017}.fgsw-warn{color:#8a5a00}.fgsw-bad{color:#b32d2e}</style>';
+		$seit = Blocklist::fehler_seit();
+		if ( $seit > 0 ) {
+			echo '<p class="fgsw-bad" role="alert"><strong>' . esc_html( '✖ Sperrliste nicht erreichbar seit ' . wp_date( 'd.m. H:i', $seit ) ) . '</strong> – IP-Sperren sind außer Kraft, die Seite läuft weiter.</p>';
+		}
 		echo '<div class="fgsw"><p><strong class="fgsw-' . esc_attr( $modus[1] ) . '">' . esc_html( $glyph[ $modus[1] ] . ' ' . $modus[0] ) . '</strong></p><div class="z">';
 		printf( '<div><b>%s</b><span>Angriffe erkannt (24 Std.)</span></div>', esc_html( number_format_i18n( $d['kacheln']['angriffe'] ) ) );
 		if ( 'learning' === $d['modus'] ) {

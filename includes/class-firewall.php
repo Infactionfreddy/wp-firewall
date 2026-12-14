@@ -62,23 +62,64 @@ class Firewall {
 	 * Sehr früher Teil: Sperrliste. Läuft beim Laden des Plugins.
 	 */
 	public function early() {
-		if ( 'off' === Settings::get( 'waf_mode' ) || $this->is_cli() ) {
-			return;
-		}
-		$ip = IP::get();
-		if ( IP::is_allowlisted( $ip ) ) {
-			return;
-		}
-
-		$block = Blocklist::find( $ip );
+		$block = null;
+		$check = false;
+		// Fehler in der Infrastruktur (Sperrliste, Einstellungen) lassen die Seite weiterlaufen (fail-open), mit Vermerk und höchstens einer Mail je Tag.
+		$this->guarded(
+			function () use ( &$block, &$check ) {
+				if ( 'off' === Settings::get( 'waf_mode' ) || $this->is_cli() ) {
+					return;
+				}
+				$ip = IP::get();
+				if ( IP::is_allowlisted( $ip ) ) {
+					return;
+				}
+				$check = true;
+				$block = Blocklist::find( $ip );
+			}
+		);
 		if ( $block ) {
 			Blocklist::hit( (int) $block['id'] );
 			$retry = (int) $block['expires'] > 0 ? max( 1, (int) $block['expires'] - time() ) : 0;
 			$this->deny( 403, 'Ihre IP-Adresse ist vorübergehend gesperrt.', $retry, 'block:' . $block['reason'] );
 		}
+		if ( $check ) {
+			// Regelprüfung so früh wie möglich, sobald Benutzer-Funktionen verfügbar sind.
+			add_action( 'plugins_loaded', array( $this, 'inspect' ), -100000 );
+		}
+	}
 
-		// Regelprüfung so früh wie möglich, sobald Benutzer-Funktionen verfügbar sind.
-		add_action( 'plugins_loaded', array( $this, 'inspect' ), -100000 );
+	/**
+	 * Führt Infrastruktur-Code aus; Fehler (Throwable) werden gefangen: false = Fehler, die Anfrage läuft ohne Prüfung weiter (fail-open).
+	 * Gespeichert wird nur Zeit und Fehlertext ohne IP; Mail an den Admin höchstens einmal je Tag (ohne IP im Betreff).
+	 *
+	 * @param callable $fn Code.
+	 * @return bool true = ohne Fehler.
+	 */
+	public function guarded( $fn ) {
+		try {
+			call_user_func( $fn );
+			return true;
+		} catch ( \Throwable $e ) {
+			Selbstcheck::fehler_melden( get_class( $e ) . ' in ' . basename( $e->getFile() ) . ':' . $e->getLine() );
+			return false;
+		}
+	}
+
+	/**
+	 * Regel-Engine mit Fehlerfang: ein Fehler in der Engine lässt die Anfrage NICHT durch (fail-closed, Treffer WAF-000).
+	 *
+	 * @param array $inputs Eingaben.
+	 * @param array $ctx    Kontext.
+	 * @return array|null Treffer.
+	 */
+	public function evaluate_guarded( array $inputs, array $ctx = array() ) {
+		try {
+			return $this->evaluate( $inputs, $ctx );
+		} catch ( \Throwable $e ) {
+			Selbstcheck::fehler_melden( 'Regel-Engine: ' . get_class( $e ) );
+			return array( 'id' => 'WAF-000', 'group' => 'engine', 'desc' => 'Regelprüfung fehlgeschlagen', 'target' => '', 'param' => '', 'match' => '' );
+		}
 	}
 
 	/**
@@ -101,35 +142,48 @@ class Firewall {
 		}
 		$this->inspected = true;
 
-		$ip = IP::get();
-		if ( IP::is_allowlisted( $ip ) || $this->is_cli() ) {
+		$st = array( 'stop' => false, 'rate' => false, 'ctx' => array(), 'ip' => '', 'user' => 0 );
+		$t0 = microtime( true );
+		// Pfad-Ausnahmen, Rate-Limit und Ausnahmen sind Infrastruktur: Fehler dort lassen die Anfrage weiterlaufen (die Regel-Engine unten bleibt fail-closed).
+		$ok = $this->guarded(
+			function () use ( &$st ) {
+				$st['ip'] = IP::get();
+				if ( IP::is_allowlisted( $st['ip'] ) || $this->is_cli() ) {
+					$st['stop'] = true;
+					return;
+				}
+				$st['user'] = $this->cookie_user_id();
+				if ( $this->path_allowed() ) {
+					$st['stop'] = true; // Pfad-Ausnahmen zählen auch nicht gegen das Rate-Limit (Zahlungs-Webhooks).
+					return;
+				}
+				// Rate-Limit für anonyme Besucher (nach der Pfad-Ausnahme).
+				if ( ! $st['user'] && null !== $this->rate_decision( $st['ip'], $this->request_path(), $this->query_strings(), isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) $_SERVER['HTTP_USER_AGENT'] : '' ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+					$st['rate'] = true;
+					return;
+				}
+				// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
+				$skip = self::staff_skip_groups( $this->raw_request_path(), $st['user'], $this->rest_route_param() ); // phpcs:ignore WordPress.Security
+				$ctx  = self::exceptions( Settings::lines( 'waf_allow_paths' ), $this->request_path(), $this->query_strings(), $this->raw_request_path(), $this->rest_route_param() );
+				$ctx['skip_groups'] = array_values( array_unique( array_merge( $skip, $ctx['skip_groups'] ) ) );
+				$st['ctx']          = $ctx;
+			}
+		);
+		if ( ! $ok || $st['stop'] ) {
 			return;
 		}
-
-		$user_id = $this->cookie_user_id();
-
-		if ( $this->path_allowed() ) {
-			return; // Pfad-Ausnahmen zählen auch nicht gegen das Rate-Limit (Zahlungs-Webhooks).
+		if ( $st['rate'] ) {
+			$this->deny( 429, 'Zu viele Anfragen. Bitte warten Sie einen Moment.', 60, 'rate_limit' );
 		}
 
-		// Rate-Limit für anonyme Besucher (nach der Pfad-Ausnahme).
-		if ( ! $user_id ) {
-			$decision = $this->rate_decision( $ip, $this->request_path(), $this->query_strings(), isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) $_SERVER['HTTP_USER_AGENT'] : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-			if ( null !== $decision ) {
-				$this->deny( 429, 'Zu viele Anfragen. Bitte warten Sie einen Moment.', 60, 'rate_limit' );
-			}
-		}
-
-		// Angemeldete Redakteure: nur die XSS-Gruppe auf Redaktionspfaden lockern; SQLi/LFI/RCE/Dateien/Pfade gelten für alle, auch Admins.
-		$skip = self::staff_skip_groups( $this->raw_request_path(), $user_id, $this->rest_route_param() ); // phpcs:ignore WordPress.Security
-		$ctx  = self::exceptions( Settings::lines( 'waf_allow_paths' ), $this->request_path(), $this->query_strings(), $this->raw_request_path(), $this->rest_route_param() );
-		$ctx['skip_groups'] = array_values( array_unique( array_merge( $skip, $ctx['skip_groups'] ) ) );
-		$hit  = $this->evaluate( $this->collect_inputs(), $ctx );
+		$hit = $this->evaluate_guarded( $this->collect_inputs(), $st['ctx'] );
+		// Laufzeit gelegentlich messen (Stichprobe 1:50) für die Gesundheitskarte.
+		Selbstcheck::messwert( ( microtime( true ) - $t0 ) * 1000, 0 === mt_rand( 0, 49 ) );
 		if ( null === $hit ) {
 			return;
 		}
 
-		$this->handle_hit( $hit, $ip, $user_id );
+		$this->handle_hit( $hit, $st['ip'], $st['user'] );
 	}
 
 	/**
@@ -842,7 +896,7 @@ class Firewall {
 			// höchstens MAX_BODY + 1 Byte, Grenze anhand der tatsächlich gelesenen Daten.
 			$raw = '';
 			if ( $len > self::MAX_BODY ) {
-				$raw = str_repeat( ' ', self::MAX_BODY + 1 );
+				$inputs['body']['body#oversize'] = 'FGS_OVERSIZE_BODY'; // Body gar nicht erst lesen (kein 8-MB-String).
 			} else {
 				$stream = fopen( 'php://input', 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 				if ( $stream ) {
